@@ -153,17 +153,19 @@ export function simulate(
     let unmetDemand = 0;
 
     if (gap > 0) {
-      // Deficit: discharge battery → hydro → backup
-      const bd = Math.min(gap, params.batteryPowerMW, batterySOC);
-      batteryDischarge = bd;
-      batterySOC -= bd;
-      gap -= bd;
+      // Deficit: hydro → battery → backup
+      // Hydro dispatches first for routine deficits (baseload).
+      // Battery is preserved for peaks exceeding hydro's power limit.
+      const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
+      hydroDispatch = hd;
+      hydroSOC -= hd;
+      gap -= hd;
 
       if (gap > 0) {
-        const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
-        hydroDispatch = hd;
-        hydroSOC -= hd;
-        gap -= hd;
+        const bd = Math.min(gap, params.batteryPowerMW, batterySOC);
+        batteryDischarge = bd;
+        batterySOC -= bd;
+        gap -= bd;
       }
 
       if (gap > 0) {
@@ -175,8 +177,18 @@ export function simulate(
 
       unmetDemand = Math.max(0, gap);
     } else {
-      // Excess: save hydro → charge battery → pump hydro → curtail
+      // Excess: charge battery → save hydro → pump hydro → curtail
+      // Battery charges first — its high power makes it most useful for peaks.
       let excess = -gap;
+
+      // Charge battery
+      const batteryRoom = params.batteryCapacityMWh - batterySOC;
+      const batteryCharge = Math.min(excess, params.batteryPowerMW, batteryRoom / BATTERY_EFFICIENCY);
+      if (batteryCharge > 0) {
+        batterySOC += batteryCharge * BATTERY_EFFICIENCY;
+        batteryChargeIn = batteryCharge;
+        excess -= batteryCharge;
+      }
 
       // Save hydro: reduce dispatchable hydro generation, preserve reservoir water.
       // This is 100% efficient — the water simply stays in the reservoir.
@@ -194,15 +206,6 @@ export function simulate(
           }
           excess -= saveable;
         }
-      }
-
-      // Charge battery
-      const batteryRoom = params.batteryCapacityMWh - batterySOC;
-      const batteryCharge = Math.min(excess, params.batteryPowerMW, batteryRoom / BATTERY_EFFICIENCY);
-      if (batteryCharge > 0) {
-        batterySOC += batteryCharge * BATTERY_EFFICIENCY;
-        batteryChargeIn = batteryCharge;
-        excess -= batteryCharge;
       }
 
       // Pump hydro (if enabled)
