@@ -77,7 +77,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
       setChartHeight(550);
       return;
     }
-    const updateHeight = () => setChartHeight(window.innerHeight - 200);
+    const updateHeight = () => setChartHeight(window.innerHeight - 90);
     updateHeight();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setFullscreen(false);
@@ -447,14 +447,16 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
             bgcolor: 'white',
             font: { size: 12 },
           },
-          showlegend: true,
+          showlegend: !fullscreen,
           legend: {
             orientation: 'h',
             y: -0.15,
             x: 0,
             xanchor: 'left',
           },
-          margin: { t: 50, b: 100, l: 70, r: 20 },
+          margin: fullscreen
+            ? { t: 30, b: 10, l: 60, r: 10 }
+            : { t: 50, b: 100, l: 70, r: 20 },
           height: chartHeight,
           shapes,
         }}
