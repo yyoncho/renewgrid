@@ -10,6 +10,7 @@ const WIND_KEYS = new Set<GenerationKey>(['wind_onshore', 'wind_offshore']);
 const SOLAR_KEYS = new Set<GenerationKey>(['solar']);
 
 const BATTERY_EFFICIENCY = 0.9;
+const HYDRO_DISPATCHABLE_KEYS = new Set<GenerationKey>(['hydro_reservoir', 'hydro_pumped']);
 
 export interface SimHour {
   t: string;
@@ -19,6 +20,7 @@ export interface SimHour {
   batteryChargeIn: number;
   batterySOC: number;
   hydroDispatch: number;
+  hydroSaved: number;
   hydroPumpedIn: number;
   hydroSOC: number;
   backupGen: number;
@@ -31,6 +33,7 @@ export interface SimStats {
   totalCurtailedMWh: number;
   hoursWithUnmet: number;
   maxUnmetMW: number;
+  totalHydroSavedMWh: number;
   totalHydroPumpedMWh: number;
   finalHydroSocPct: number;
   finalBatterySocPct: number;
@@ -117,12 +120,14 @@ export function simulate(
   let totalCurtailedMWh = 0;
   let hoursWithUnmet = 0;
   let maxUnmetMW = 0;
+  let totalHydroSavedMWh = 0;
   let totalHydroPumpedMWh = 0;
 
   const hours = simData.map((hour) => {
     const demand = hour.demand ?? 0;
     const generation = {} as Record<GenerationKey, number>;
     let totalGen = 0;
+    let hydroDispatchableGen = 0;
 
     for (const key of GENERATION_KEYS) {
       let value = hour[key] ?? 0;
@@ -134,12 +139,14 @@ export function simulate(
       if (SOLAR_KEYS.has(key)) value *= params.solarScale;
       generation[key] = value;
       totalGen += value;
+      if (HYDRO_DISPATCHABLE_KEYS.has(key)) hydroDispatchableGen += value;
     }
 
     let gap = demand - totalGen;
     let batteryDischarge = 0;
     let batteryChargeIn = 0;
     let hydroDispatch = 0;
+    let hydroSaved = 0;
     let hydroPumpedIn = 0;
     let backupGen = 0;
     let curtailed = 0;
@@ -168,9 +175,28 @@ export function simulate(
 
       unmetDemand = Math.max(0, gap);
     } else {
-      // Excess: charge battery → pump hydro → curtail
+      // Excess: save hydro → charge battery → pump hydro → curtail
       let excess = -gap;
 
+      // Save hydro: reduce dispatchable hydro generation, preserve reservoir water.
+      // This is 100% efficient — the water simply stays in the reservoir.
+      if (excess > 0 && hydroDispatchableGen > 0) {
+        const hydroRoom = hydroCapMWh - hydroSOC;
+        const saveable = Math.min(excess, hydroDispatchableGen, hydroRoom);
+        if (saveable > 0) {
+          hydroSOC += saveable;
+          hydroSaved = saveable;
+          totalHydroSavedMWh += saveable;
+          // Reduce generation values proportionally (shows reduced dispatch in chart)
+          const ratio = saveable / hydroDispatchableGen;
+          for (const key of HYDRO_DISPATCHABLE_KEYS) {
+            generation[key] *= (1 - ratio);
+          }
+          excess -= saveable;
+        }
+      }
+
+      // Charge battery
       const batteryRoom = params.batteryCapacityMWh - batterySOC;
       const batteryCharge = Math.min(excess, params.batteryPowerMW, batteryRoom / BATTERY_EFFICIENCY);
       if (batteryCharge > 0) {
@@ -202,7 +228,7 @@ export function simulate(
     return {
       t: hour.t, demand, generation,
       batteryDischarge, batteryChargeIn, batterySOC,
-      hydroDispatch, hydroPumpedIn, hydroSOC,
+      hydroDispatch, hydroSaved, hydroPumpedIn, hydroSOC,
       backupGen, curtailed, unmetDemand,
     };
   });
@@ -216,7 +242,7 @@ export function simulate(
     hours,
     stats: {
       totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW,
-      totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
+      totalHydroSavedMWh, totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
     },
   };
 }

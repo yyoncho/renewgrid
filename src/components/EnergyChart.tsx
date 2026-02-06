@@ -227,6 +227,22 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
     });
   }
 
+  // Hydro saved (below-zero trace showing energy preserved in reservoir)
+  if (hasSim) {
+    traces.push({
+      x: xValues,
+      y: filteredRaw.map((r) => -(simMap!.get(r.t)?.hydroSaved ?? 0)),
+      name: 'Hydro Saved',
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      fill: 'tonexty',
+      fillcolor: 'rgba(46, 139, 87, 0.5)',
+      line: { width: 0.5, color: '#2e8b57' },
+      stackgroup: 'charge',
+      hovertemplate: 'Hydro Saved: %{y:.0f} MW<extra></extra>',
+    });
+  }
+
   // SOC hover info (invisible traces on secondary axis, shown in unified hover)
   if (hasSim) {
     traces.push({
@@ -443,6 +459,12 @@ function SimStatsBar({ stats, totalHours }: { stats: SimStats; totalHours: numbe
         <span className="sim-stat-label">Curtailed</span>
         <span className="sim-stat-value">{formatGWh(stats.totalCurtailedMWh)}</span>
       </div>
+      {stats.totalHydroSavedMWh > 0 && (
+        <div className="sim-stat">
+          <span className="sim-stat-label">Hydro saved</span>
+          <span className="sim-stat-value">{formatGWh(stats.totalHydroSavedMWh)}</span>
+        </div>
+      )}
       {stats.totalHydroPumpedMWh > 0 && (
         <div className="sim-stat">
           <span className="sim-stat-label">Hydro pumped</span>
