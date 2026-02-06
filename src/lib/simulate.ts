@@ -11,6 +11,7 @@ const SOLAR_KEYS = new Set<GenerationKey>(['solar']);
 
 const BATTERY_EFFICIENCY = 0.9;
 const HYDRO_DISPATCHABLE_KEYS = new Set<GenerationKey>(['hydro_reservoir', 'hydro_pumped']);
+const LOOKAHEAD_HOURS = 72; // 3-day weather forecast horizon
 
 export interface SimHour {
   t: string;
@@ -123,7 +124,8 @@ export function simulate(
   let totalHydroSavedMWh = 0;
   let totalHydroPumpedMWh = 0;
 
-  const hours = simData.map((hour) => {
+  // --- Pass 1: Pre-compute generation and raw gaps ---
+  const precomputed = simData.map((hour) => {
     const demand = hour.demand ?? 0;
     const generation = {} as Record<GenerationKey, number>;
     let totalGen = 0;
@@ -142,7 +144,29 @@ export function simulate(
       if (HYDRO_DISPATCHABLE_KEYS.has(key)) hydroDispatchableGen += value;
     }
 
-    let gap = demand - totalGen;
+    return { t: hour.t, demand, generation, totalGen, hydroDispatchableGen };
+  });
+
+  // --- Prefix sums for O(1) look-ahead deficit queries ---
+  // deficitPrefix[i] = sum of max(0, gap) for hours 0..i-1
+  const deficitPrefix = new Float64Array(precomputed.length + 1);
+  for (let i = 0; i < precomputed.length; i++) {
+    const gap = precomputed[i]!.demand - precomputed[i]!.totalGen;
+    deficitPrefix[i + 1] = deficitPrefix[i]! + Math.max(0, gap);
+  }
+
+  function getLookAheadDeficit(idx: number): number {
+    const endIdx = Math.min(idx + LOOKAHEAD_HOURS, precomputed.length);
+    return deficitPrefix[endIdx]! - deficitPrefix[idx]!;
+  }
+
+  // --- Pass 2: Dispatch with look-ahead ---
+  const hours = precomputed.map((pre, idx) => {
+    // Clone generation so hydro-saving can mutate it
+    const generation = { ...pre.generation };
+    const { demand, hydroDispatchableGen } = pre;
+
+    let gap = demand - pre.totalGen;
     let batteryDischarge = 0;
     let batteryChargeIn = 0;
     let hydroDispatch = 0;
@@ -153,19 +177,36 @@ export function simulate(
     let unmetDemand = 0;
 
     if (gap > 0) {
-      // Deficit: hydro → battery → backup
-      // Hydro dispatches first for routine deficits (baseload).
-      // Battery is preserved for peaks exceeding hydro's power limit.
-      const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
-      hydroDispatch = hd;
-      hydroSOC -= hd;
-      gap -= hd;
+      // Look-ahead: can hydro cover the next 72h of deficit?
+      const upcomingDeficit = getLookAheadDeficit(idx);
+      const hydroFirst = hydroSOC >= upcomingDeficit;
 
-      if (gap > 0) {
+      if (hydroFirst) {
+        // Hydro has plenty — use it first, preserve battery for peaks
+        const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
+        hydroDispatch = hd;
+        hydroSOC -= hd;
+        gap -= hd;
+
+        if (gap > 0) {
+          const bd = Math.min(gap, params.batteryPowerMW, batterySOC);
+          batteryDischarge = bd;
+          batterySOC -= bd;
+          gap -= bd;
+        }
+      } else {
+        // Hydro is running low — use battery first, preserve hydro
         const bd = Math.min(gap, params.batteryPowerMW, batterySOC);
         batteryDischarge = bd;
         batterySOC -= bd;
         gap -= bd;
+
+        if (gap > 0) {
+          const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
+          hydroDispatch = hd;
+          hydroSOC -= hd;
+          gap -= hd;
+        }
       }
 
       if (gap > 0) {
@@ -178,7 +219,6 @@ export function simulate(
       unmetDemand = Math.max(0, gap);
     } else {
       // Excess: charge battery → save hydro → pump hydro → curtail
-      // Battery charges first — its high power makes it most useful for peaks.
       let excess = -gap;
 
       // Charge battery
@@ -229,7 +269,7 @@ export function simulate(
     if (unmetDemand > maxUnmetMW) maxUnmetMW = unmetDemand;
 
     return {
-      t: hour.t, demand, generation,
+      t: pre.t, demand, generation,
       batteryDischarge, batteryChargeIn, batterySOC,
       hydroDispatch, hydroSaved, hydroPumpedIn, hydroSOC,
       backupGen, curtailed, unmetDemand,
