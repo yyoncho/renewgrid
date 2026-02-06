@@ -31,6 +31,12 @@ header h1 {
   color: #2c3e50;
 }
 
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .year-selector {
   font-size: 1rem;
   padding: 8px 16px;
@@ -41,6 +47,19 @@ header h1 {
   font-weight: 500;
 }
 
+/* Main layout with sidebar */
+.main-layout {
+  display: flex;
+  gap: 20px;
+}
+
+.main-layout main {
+  flex: 1;
+  min-width: 0;
+}
+
+
+/* Chart */
 .chart-container {
   background: white;
   border-radius: 8px;
@@ -88,6 +107,38 @@ header h1 {
   color: white;
 }
 
+.period-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav-arrow {
+  width: 32px;
+  height: 34px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: white;
+  cursor: pointer;
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #555;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.nav-arrow:hover:not(:disabled) {
+  background: #f0f0f0;
+  color: #2e7d32;
+}
+
+.nav-arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
 .period-selector {
   font-size: 0.95rem;
   padding: 7px 12px;
@@ -98,6 +149,193 @@ header h1 {
   min-width: 150px;
 }
 
+/* Simulator panel */
+.sim-toggle {
+  padding: 8px 20px;
+  border: 2px solid #2e7d32;
+  border-radius: 4px;
+  background: white;
+  color: #2e7d32;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.sim-toggle:hover {
+  background: #2e7d32;
+  color: white;
+}
+
+.sim-panel {
+  width: 300px;
+  flex-shrink: 0;
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  overflow-y: auto;
+  padding: 16px;
+  align-self: flex-start;
+  position: sticky;
+  top: 20px;
+  max-height: calc(100vh - 40px);
+}
+
+.sim-panel h2 {
+  font-size: 1.25rem;
+  margin-bottom: 16px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid #2e7d32;
+  color: #2e7d32;
+}
+
+.sim-section {
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #eee;
+}
+
+.sim-section:last-child {
+  border-bottom: none;
+}
+
+.sim-section h3 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #555;
+  margin-bottom: 8px;
+}
+
+.sim-hint {
+  font-size: 0.75rem;
+  color: #999;
+  margin-bottom: 8px;
+}
+
+.sim-field {
+  margin-bottom: 10px;
+}
+
+.sim-field label {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 500;
+  margin-bottom: 4px;
+  color: #444;
+}
+
+.sim-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sim-input-row input[type="number"] {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 0.9rem;
+  font-family: inherit;
+}
+
+.sim-input-row input[type="number"]:focus {
+  outline: none;
+  border-color: #2e7d32;
+  box-shadow: 0 0 0 2px rgba(46, 125, 50, 0.15);
+}
+
+.sim-unit {
+  font-size: 0.8rem;
+  color: #888;
+  font-weight: 500;
+  white-space: nowrap;
+  min-width: 30px;
+}
+
+.sim-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+.sim-checkbox input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #2e7d32;
+  cursor: pointer;
+}
+
+/* Date inputs in sim panel */
+.sim-date-input {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 0.9rem;
+  font-family: inherit;
+}
+
+.sim-date-input:focus {
+  outline: none;
+  border-color: #2e7d32;
+  box-shadow: 0 0 0 2px rgba(46, 125, 50, 0.15);
+}
+
+.sim-link-btn {
+  background: none;
+  border: none;
+  color: #2e7d32;
+  cursor: pointer;
+  font-size: 0.75rem;
+  text-decoration: underline;
+  padding: 0;
+}
+
+.sim-section h4 {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #666;
+  margin: 12px 0 6px;
+}
+
+/* Simulation stats */
+.sim-stats {
+  display: flex;
+  gap: 24px;
+  padding: 12px 16px;
+  background: #f8f9fa;
+  border-radius: 6px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.sim-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sim-stat-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #888;
+}
+
+.sim-stat-value {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #2c3e50;
+}
+
+/* Loading & error */
 .loading-spinner {
   text-align: center;
   padding: 60px;

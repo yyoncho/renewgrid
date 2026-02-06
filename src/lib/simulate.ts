@@ -1,0 +1,222 @@
+import { GENERATION_KEYS } from '../types';
+import type { HourlyRecord, GenerationKey, HydroFillingRecord } from '../types';
+import type { SimulatorParams } from '../types/simulator';
+
+const COAL_KEYS = new Set<GenerationKey>(['fossil_lignite', 'fossil_hard_coal', 'fossil_coal_gas']);
+const GAS_KEYS = new Set<GenerationKey>(['fossil_gas']);
+const NUCLEAR_KEYS = new Set<GenerationKey>(['nuclear']);
+const IMPORT_KEYS = new Set<GenerationKey>(['other']);
+const WIND_KEYS = new Set<GenerationKey>(['wind_onshore', 'wind_offshore']);
+const SOLAR_KEYS = new Set<GenerationKey>(['solar']);
+
+const BATTERY_EFFICIENCY = 0.9;
+
+export interface SimHour {
+  t: string;
+  demand: number;
+  generation: Record<GenerationKey, number>;
+  batteryDischarge: number;
+  batteryChargeIn: number;
+  batterySOC: number;
+  hydroDispatch: number;
+  hydroPumpedIn: number;
+  hydroSOC: number;
+  backupGen: number;
+  curtailed: number;
+  unmetDemand: number;
+}
+
+export interface SimStats {
+  totalUnmetMWh: number;
+  totalCurtailedMWh: number;
+  hoursWithUnmet: number;
+  maxUnmetMW: number;
+  totalHydroPumpedMWh: number;
+  finalHydroSocPct: number;
+  finalBatterySocPct: number;
+}
+
+export interface HydroDefaults {
+  minFillingGWh: number;
+  maxFillingGWh: number;
+}
+
+export function deriveHydroDefaults(hydroFilling: HydroFillingRecord[]): HydroDefaults | null {
+  if (hydroFilling.length === 0) return null;
+  const values = hydroFilling.map((f) => f.fillingMWh);
+  return {
+    minFillingGWh: Math.round(Math.min(...values) / 1000),
+    maxFillingGWh: Math.round(Math.max(...values) / 1000),
+  };
+}
+
+function getInitialHydroSoc(
+  simStart: string,
+  params: SimulatorParams,
+  hydroFilling?: HydroFillingRecord[],
+  historicalMinMWh = 0,
+): number {
+  const hydroCapMWh = params.hydroCapacityGWh * 1000;
+
+  // Manual override
+  if (params.hydroInitialSocPct !== null) {
+    return hydroCapMWh * (params.hydroInitialSocPct / 100);
+  }
+
+  // Try to find filling data for the simulation start week
+  if (hydroFilling && hydroFilling.length > 0) {
+    const simStartTime = new Date(simStart).getTime();
+
+    // Find the record whose week contains the sim start
+    const record = hydroFilling.find((f) => {
+      const ws = new Date(f.weekStart).getTime();
+      const we = new Date(f.weekEnd).getTime();
+      return simStartTime >= ws && simStartTime < we;
+    });
+    if (record) return Math.max(0, record.fillingMWh - historicalMinMWh);
+
+    // Fallback: closest prior record
+    const prior = hydroFilling
+      .filter((f) => new Date(f.weekStart).getTime() <= simStartTime)
+      .pop();
+    if (prior) return Math.max(0, prior.fillingMWh - historicalMinMWh);
+
+    // Fallback: first record
+    return Math.max(0, hydroFilling[0]!.fillingMWh - historicalMinMWh);
+  }
+
+  // No filling data: 50%
+  return hydroCapMWh * 0.5;
+}
+
+export function simulate(
+  data: HourlyRecord[],
+  params: SimulatorParams,
+  hydroFilling?: HydroFillingRecord[],
+  historicalMinMWh = 0,
+): { hours: SimHour[]; stats: SimStats } {
+  // Date range slicing
+  let simData = data;
+  if (params.simStartDate || params.simEndDate) {
+    simData = data.filter((h) => {
+      const date = h.t.slice(0, 10);
+      if (params.simStartDate && date < params.simStartDate) return false;
+      if (params.simEndDate && date > params.simEndDate) return false;
+      return true;
+    });
+  }
+
+  const hydroCapMWh = params.hydroCapacityGWh * 1000;
+  let batterySOC = 0;
+  let hydroSOC = getInitialHydroSoc(simData[0]?.t ?? '', params, hydroFilling, historicalMinMWh);
+  // Clamp to capacity
+  hydroSOC = Math.min(hydroSOC, hydroCapMWh);
+  let backupRemaining = params.backupCapacityMWh;
+
+  let totalUnmetMWh = 0;
+  let totalCurtailedMWh = 0;
+  let hoursWithUnmet = 0;
+  let maxUnmetMW = 0;
+  let totalHydroPumpedMWh = 0;
+
+  const hours = simData.map((hour) => {
+    const demand = hour.demand ?? 0;
+    const generation = {} as Record<GenerationKey, number>;
+    let totalGen = 0;
+
+    for (const key of GENERATION_KEYS) {
+      let value = hour[key] ?? 0;
+      if (params.replaceCoal && COAL_KEYS.has(key)) value = 0;
+      if (params.replaceGas && GAS_KEYS.has(key)) value = 0;
+      if (params.replaceNuclear && NUCLEAR_KEYS.has(key)) value = 0;
+      if (params.replaceImport && IMPORT_KEYS.has(key)) value = 0;
+      if (WIND_KEYS.has(key)) value *= params.windScale;
+      if (SOLAR_KEYS.has(key)) value *= params.solarScale;
+      generation[key] = value;
+      totalGen += value;
+    }
+
+    let gap = demand - totalGen;
+    let batteryDischarge = 0;
+    let batteryChargeIn = 0;
+    let hydroDispatch = 0;
+    let hydroPumpedIn = 0;
+    let backupGen = 0;
+    let curtailed = 0;
+    let unmetDemand = 0;
+
+    if (gap > 0) {
+      // Deficit: discharge battery → hydro → backup
+      const bd = Math.min(gap, params.batteryPowerMW, batterySOC);
+      batteryDischarge = bd;
+      batterySOC -= bd;
+      gap -= bd;
+
+      if (gap > 0) {
+        const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
+        hydroDispatch = hd;
+        hydroSOC -= hd;
+        gap -= hd;
+      }
+
+      if (gap > 0) {
+        const bg = Math.min(gap, params.backupPowerMW, backupRemaining);
+        backupGen = bg;
+        backupRemaining -= bg;
+        gap -= bg;
+      }
+
+      unmetDemand = Math.max(0, gap);
+    } else {
+      // Excess: charge battery → pump hydro → curtail
+      let excess = -gap;
+
+      const batteryRoom = params.batteryCapacityMWh - batterySOC;
+      const batteryCharge = Math.min(excess, params.batteryPowerMW, batteryRoom / BATTERY_EFFICIENCY);
+      if (batteryCharge > 0) {
+        batterySOC += batteryCharge * BATTERY_EFFICIENCY;
+        batteryChargeIn = batteryCharge;
+        excess -= batteryCharge;
+      }
+
+      // Pump hydro (if enabled)
+      if (excess > 0 && params.hydroPumpPowerMW > 0) {
+        const hydroRoom = hydroCapMWh - hydroSOC;
+        const pumpIn = Math.min(excess, params.hydroPumpPowerMW, hydroRoom / params.hydroPumpEfficiency);
+        if (pumpIn > 0) {
+          hydroSOC += pumpIn * params.hydroPumpEfficiency;
+          hydroPumpedIn = pumpIn;
+          totalHydroPumpedMWh += pumpIn;
+          excess -= pumpIn;
+        }
+      }
+
+      curtailed = excess;
+    }
+
+    totalUnmetMWh += unmetDemand;
+    totalCurtailedMWh += curtailed;
+    if (unmetDemand > 0) hoursWithUnmet++;
+    if (unmetDemand > maxUnmetMW) maxUnmetMW = unmetDemand;
+
+    return {
+      t: hour.t, demand, generation,
+      batteryDischarge, batteryChargeIn, batterySOC,
+      hydroDispatch, hydroPumpedIn, hydroSOC,
+      backupGen, curtailed, unmetDemand,
+    };
+  });
+
+  const finalHydroSocPct = hydroCapMWh > 0 ? (hydroSOC / hydroCapMWh) * 100 : 0;
+  const finalBatterySocPct = params.batteryCapacityMWh > 0
+    ? (batterySOC / params.batteryCapacityMWh) * 100
+    : 0;
+
+  return {
+    hours,
+    stats: {
+      totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW,
+      totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
+    },
+  };
+}

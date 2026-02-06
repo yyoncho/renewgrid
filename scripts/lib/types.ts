@@ -51,6 +51,12 @@ export interface HourlyRecord {
   other: number | null;
 }
 
+export interface HydroFillingRecord {
+  weekStart: string;
+  weekEnd: string;
+  fillingMWh: number;
+}
+
 export interface YearData {
   meta: {
     year: number;
@@ -59,6 +65,7 @@ export interface YearData {
     generatedAt: string;
   };
   data: HourlyRecord[];
+  hydroFilling?: HydroFillingRecord[];
 }
 
 export const BULGARIA_EIC = '10YCA-BULGARIA-R';

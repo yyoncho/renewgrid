@@ -8,10 +8,14 @@ const xmlParser = new XMLParser({
 });
 
 function parseISODuration(iso: string): number {
-  const match = iso.match(/PT(\d+)M/);
-  if (match?.[1]) return parseInt(match[1], 10);
+  const weekMatch = iso.match(/P(\d+)W/);
+  if (weekMatch?.[1]) return parseInt(weekMatch[1], 10) * 7 * 24 * 60;
+  const dayMatch = iso.match(/P(\d+)D/);
+  if (dayMatch?.[1]) return parseInt(dayMatch[1], 10) * 24 * 60;
   const hourMatch = iso.match(/PT(\d+)H/);
   if (hourMatch?.[1]) return parseInt(hourMatch[1], 10) * 60;
+  const minMatch = iso.match(/PT(\d+)M/);
+  if (minMatch?.[1]) return parseInt(minMatch[1], 10);
   return 60;
 }
 

@@ -1,4 +1,4 @@
-import type { ParsedTimeSeries, HourlyRecord, GenerationType } from './types.js';
+import type { ParsedTimeSeries, HourlyRecord, GenerationType, HydroFillingRecord } from './types.js';
 import { GENERATION_TYPES } from './types.js';
 
 export function aggregateToHourly(
@@ -68,6 +68,21 @@ function buildHourlyMap(
   }
 
   return result;
+}
+
+export function parseHydroFilling(series: ParsedTimeSeries[]): HydroFillingRecord[] {
+  const records: HydroFillingRecord[] = [];
+  for (const s of series) {
+    for (const pt of s.points) {
+      records.push({
+        weekStart: pt.start.toISOString().replace('.000Z', 'Z'),
+        weekEnd: pt.end.toISOString().replace('.000Z', 'Z'),
+        fillingMWh: pt.value,
+      });
+    }
+  }
+  records.sort((a, b) => new Date(a.weekStart).getTime() - new Date(b.weekStart).getTime());
+  return records;
 }
 
 function roundOrNull(v: number | undefined): number | null {

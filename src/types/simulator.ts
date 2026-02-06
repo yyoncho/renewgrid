@@ -1,0 +1,58 @@
+export interface SimulatorParams {
+  // What to replace (removed from supply)
+  replaceCoal: boolean;
+  replaceGas: boolean;
+  replaceNuclear: boolean;
+  replaceImport: boolean;
+
+  // Scale factors (multipliers, 1 = current)
+  windScale: number;
+  solarScale: number;
+
+  // Battery storage
+  batteryPowerMW: number;
+  batteryCapacityMWh: number;
+
+  // Backup generator
+  backupPowerMW: number;
+  backupCapacityMWh: number;
+
+  // Hydro reservoir
+  hydroPowerMW: number;
+  hydroCapacityGWh: number;
+  hydroInitialSocPct: number | null; // null = auto from ENTSO-E filling data
+
+  // Pumped hydro (charge from excess)
+  hydroPumpPowerMW: number;
+  hydroPumpEfficiency: number; // 0-1
+
+  // Simulation date range
+  simStartDate: string | null; // ISO "YYYY-MM-DD" or null for year start
+  simEndDate: string | null;   // ISO "YYYY-MM-DD" or null for year end
+}
+
+export const DEFAULT_PARAMS: SimulatorParams = {
+  replaceCoal: true,
+  replaceGas: true,
+  replaceNuclear: false,
+  replaceImport: true,
+
+  windScale: 1,
+  solarScale: 1,
+
+  batteryPowerMW: 5000,
+  batteryCapacityMWh: 15000,
+
+  backupPowerMW: 0,
+  backupCapacityMWh: 0,
+
+  hydroPowerMW: 1600,
+  hydroCapacityGWh: 1253,
+  hydroInitialSocPct: null,
+
+  hydroPumpPowerMW: 0,
+  hydroPumpEfficiency: 0.80,
+
+  simStartDate: null,
+  simEndDate: null,
+};

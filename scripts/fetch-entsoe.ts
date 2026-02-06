@@ -1,9 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { fetchLoad, fetchAllGeneration } from './lib/api.js';
+import { fetchLoad, fetchAllGeneration, fetchHydroFilling } from './lib/api.js';
 import { parseXml } from './lib/parser.js';
-import { aggregateToHourly } from './lib/aggregator.js';
-import { PSR_TYPES, type GenerationType, type ParsedTimeSeries, type YearData, type PsrCode } from './lib/types.js';
+import { aggregateToHourly, parseHydroFilling } from './lib/aggregator.js';
+import { PSR_TYPES, type GenerationType, type HydroFillingRecord, type ParsedTimeSeries, type YearData, type PsrCode } from './lib/types.js';
 
 const DATA_DIR = path.resolve('public/data');
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -82,6 +82,17 @@ async function fetchYear(token: string, year: number): Promise<void> {
     console.warn(`  Warning: failed to fetch generation for ${year}: ${e}`);
   }
 
+  // Fetch hydro reservoir filling level (weekly %)
+  let hydroFilling: HydroFillingRecord[] = [];
+  try {
+    const hydroXml = await fetchHydroFilling(token, periodStart, periodEnd);
+    const hydroSeries = parseXml(hydroXml);
+    hydroFilling = parseHydroFilling(hydroSeries);
+    console.log(`  Hydro filling: ${hydroFilling.length} weekly records`);
+  } catch (e) {
+    console.warn(`  Warning: failed to fetch hydro filling for ${year}: ${e}`);
+  }
+
   // Aggregate to hourly
   const data = aggregateToHourly(year, demandSeries, generationByType);
 
@@ -93,6 +104,7 @@ async function fetchYear(token: string, year: number): Promise<void> {
       generatedAt: new Date().toISOString(),
     },
     data,
+    hydroFilling: hydroFilling.length > 0 ? hydroFilling : undefined,
   };
 
   fs.mkdirSync(DATA_DIR, { recursive: true });

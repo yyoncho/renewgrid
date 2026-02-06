@@ -4,12 +4,17 @@ import createPlotlyComponent from 'react-plotly.js/factory';
 import Plotly from 'plotly.js-basic-dist-min';
 import type { HourlyRecord } from '../types';
 import { GENERATION_KEYS, GENERATION_COLORS, GENERATION_LABELS } from '../types';
+import type { SimulatorParams } from '../types/simulator';
+import type { SimHour, SimStats } from '../lib/simulate';
 
 const Plot = createPlotlyComponent(Plotly);
 
 interface Props {
   data: HourlyRecord[];
   year: number;
+  onYearChange?: (year: number) => void;
+  simParams?: SimulatorParams;
+  simResult?: { hours: SimHour[]; stats: SimStats } | null;
 }
 
 type ViewMode = 'day' | 'week' | 'month';
@@ -26,13 +31,13 @@ function getWeeksInYear(year: number): number {
   return Math.ceil(days / 7);
 }
 
-function filterDataForPeriod(
-  data: HourlyRecord[],
+function filterByPeriod<T extends { t: string }>(
+  data: T[],
   mode: ViewMode,
   selectedMonth: number,
   selectedWeek: number,
   selectedDay: string,
-): HourlyRecord[] {
+): T[] {
   if (mode === 'month') {
     return data.filter((r) => new Date(r.t).getUTCMonth() === selectedMonth);
   }
@@ -45,11 +50,21 @@ function filterDataForPeriod(
       return Math.floor(dayOfYear / 7) === selectedWeek;
     });
   }
-  // day
   return data.filter((r) => r.t.startsWith(selectedDay));
 }
 
-export function EnergyChart({ data, year }: Props) {
+const SIM_COLORS = {
+  battery: '#00bcd4',
+  hydro: '#0288d1',
+  backup: '#ff5722',
+};
+
+function formatGWh(mwh: number): string {
+  if (mwh >= 1000) return `${(mwh / 1000).toFixed(1)} GWh`;
+  return `${Math.round(mwh)} MWh`;
+}
+
+export function EnergyChart({ data, year, onYearChange, simParams, simResult }: Props) {
   const [mode, setMode] = useState<ViewMode>('month');
   const [selectedMonth, setSelectedMonth] = useState(0);
   const [selectedWeek, setSelectedWeek] = useState(0);
@@ -68,38 +83,208 @@ export function EnergyChart({ data, year }: Props) {
     });
   }, [year, selectedMonth]);
 
-  const filteredData = useMemo(() => {
-    return filterDataForPeriod(data, mode, selectedMonth, selectedWeek, selectedDay);
-  }, [data, mode, selectedMonth, selectedWeek, selectedDay]);
+  const filteredRaw = useMemo(
+    () => filterByPeriod(data, mode, selectedMonth, selectedWeek, selectedDay),
+    [data, mode, selectedMonth, selectedWeek, selectedDay],
+  );
+
+  const filteredSim = useMemo(() => {
+    if (!simResult) return null;
+    return filterByPeriod(simResult.hours, mode, selectedMonth, selectedWeek, selectedDay);
+  }, [simResult, mode, selectedMonth, selectedWeek, selectedDay]);
 
   const handleModeChange = useCallback((newMode: ViewMode) => {
     setMode(newMode);
   }, []);
 
+  // Filter generation keys to only those with non-zero data in the full dataset
+  const activeKeys = useMemo(() => {
+    return GENERATION_KEYS.filter((key) =>
+      data.some((r) => (r[key] ?? 0) > 0),
+    );
+  }, [data]);
+
+  // Always use raw data for the display period; merge sim data where it exists
+  const xValues = filteredRaw.map((r) => r.t);
   const hoverFormat = mode === 'day' ? '%H:%M' : '%d %b %Y, %H:%M';
 
-  const traces: Plotly.Data[] = GENERATION_KEYS.map((key) => ({
-    x: filteredData.map((r) => r.t),
-    y: filteredData.map((r) => r[key] ?? 0),
-    name: GENERATION_LABELS[key],
-    type: 'scatter' as const,
-    mode: 'lines' as const,
-    fill: 'tonexty',
-    fillcolor: GENERATION_COLORS[key],
-    line: { width: 0.5, color: GENERATION_COLORS[key] },
-    stackgroup: 'one',
-    hovertemplate: `${GENERATION_LABELS[key]}: %{y} MW<extra></extra>`,
-  }));
+  // Build a lookup map: timestamp → SimHour
+  const simMap = useMemo(() => {
+    if (!filteredSim) return null;
+    const map = new Map<string, SimHour>();
+    for (const h of filteredSim) map.set(h.t, h);
+    return map;
+  }, [filteredSim]);
 
+  const hasSim = simMap !== null && simMap.size > 0;
+
+  const traces: Plotly.Data[] = [];
+
+  // When simulating: battery discharge at the bottom of the positive stack
+  if (hasSim) {
+    traces.push({
+      x: xValues,
+      y: filteredRaw.map((r) => simMap!.get(r.t)?.batteryDischarge ?? 0),
+      name: 'Battery Discharge',
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      fill: 'tonexty',
+      fillcolor: SIM_COLORS.battery,
+      line: { width: 0.5, color: SIM_COLORS.battery },
+      stackgroup: 'gen',
+      hovertemplate: 'Battery Discharge: %{y:.0f} MW<extra></extra>',
+    });
+  }
+
+  // Generation traces (only active keys)
+  for (const key of activeKeys) {
+    traces.push({
+      x: xValues,
+      y: filteredRaw.map((r) => {
+        const sim = simMap?.get(r.t);
+        return sim ? sim.generation[key] : (r[key] ?? 0);
+      }),
+      name: GENERATION_LABELS[key],
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      fill: 'tonexty',
+      fillcolor: GENERATION_COLORS[key],
+      line: { width: 0.5, color: GENERATION_COLORS[key] },
+      stackgroup: 'gen',
+      hovertemplate: `${GENERATION_LABELS[key]}: %{y:.0f} MW<extra></extra>`,
+    });
+  }
+
+  // Simulation-only positive traces (stacked on top of generation)
+  if (hasSim) {
+    traces.push({
+      x: xValues,
+      y: filteredRaw.map((r) => simMap!.get(r.t)?.hydroDispatch ?? 0),
+      name: 'Hydro Dispatch',
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      fill: 'tonexty',
+      fillcolor: SIM_COLORS.hydro,
+      line: { width: 0.5, color: SIM_COLORS.hydro },
+      stackgroup: 'gen',
+      hovertemplate: 'Hydro Dispatch: %{y:.0f} MW<extra></extra>',
+    });
+
+    traces.push({
+      x: xValues,
+      y: filteredRaw.map((r) => simMap!.get(r.t)?.backupGen ?? 0),
+      name: 'Backup',
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      fill: 'tonexty',
+      fillcolor: SIM_COLORS.backup,
+      line: { width: 0.5, color: SIM_COLORS.backup },
+      stackgroup: 'gen',
+      hovertemplate: 'Backup: %{y:.0f} MW<extra></extra>',
+    });
+  }
+
+  // Demand line
   traces.push({
-    x: filteredData.map((r) => r.t),
-    y: filteredData.map((r) => r.demand ?? 0),
+    x: xValues,
+    y: filteredRaw.map((r) => {
+      const sim = simMap?.get(r.t);
+      return sim ? sim.demand : (r.demand ?? 0);
+    }),
     name: 'Demand',
     type: 'scatter' as const,
     mode: 'lines' as const,
     line: { color: '#000000', width: 2 },
-    hovertemplate: 'Demand: %{y} MW<extra></extra>',
+    hovertemplate: 'Demand: %{y:.0f} MW<extra></extra>',
   });
+
+  // Charging traces (negative, below zero line)
+  if (hasSim) {
+    traces.push({
+      x: xValues,
+      y: filteredRaw.map((r) => -(simMap!.get(r.t)?.batteryChargeIn ?? 0)),
+      name: 'Battery Charging',
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      fill: 'tonexty',
+      fillcolor: 'rgba(0, 188, 212, 0.5)',
+      line: { width: 0.5, color: SIM_COLORS.battery },
+      stackgroup: 'charge',
+      hovertemplate: 'Battery Charging: %{y:.0f} MW<extra></extra>',
+    });
+
+    traces.push({
+      x: xValues,
+      y: filteredRaw.map((r) => -(simMap!.get(r.t)?.hydroPumpedIn ?? 0)),
+      name: 'Hydro Pumping',
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      fill: 'tonexty',
+      fillcolor: 'rgba(2, 136, 209, 0.5)',
+      line: { width: 0.5, color: SIM_COLORS.hydro },
+      stackgroup: 'charge',
+      hovertemplate: 'Hydro Pumping: %{y:.0f} MW<extra></extra>',
+    });
+  }
+
+  // SOC hover info (invisible traces on secondary axis, shown in unified hover)
+  if (hasSim) {
+    traces.push({
+      x: xValues,
+      y: filteredRaw.map((r) => {
+        const sim = simMap!.get(r.t);
+        return sim ? sim.hydroSOC / 1000 : null;
+      }),
+      name: 'Hydro SOC',
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      line: { width: 0, color: 'transparent' },
+      showlegend: false,
+      yaxis: 'y2',
+      connectgaps: false,
+      hovertemplate: 'Hydro SOC: %{y:.1f} GWh<extra></extra>',
+    });
+
+    traces.push({
+      x: xValues,
+      y: filteredRaw.map((r) => {
+        const sim = simMap!.get(r.t);
+        return sim ? sim.batterySOC / 1000 : null;
+      }),
+      name: 'Battery SOC',
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      line: { width: 0, color: 'transparent' },
+      showlegend: false,
+      yaxis: 'y2',
+      connectgaps: false,
+      hovertemplate: 'Battery SOC: %{y:.2f} GWh<extra></extra>',
+    });
+  }
+
+  // Date range indication shapes — clip to displayed period
+  const shapes: Partial<Plotly.Shape>[] = [];
+  if (simParams?.simStartDate && simParams?.simEndDate && xValues.length > 0) {
+    const viewStart = xValues[0];
+    const viewEnd = xValues[xValues.length - 1];
+    const rangeStart = simParams.simStartDate;
+    const rangeEnd = simParams.simEndDate;
+    // Only show shape if the sim range overlaps the current view
+    if (rangeEnd >= viewStart! && rangeStart <= viewEnd!) {
+      shapes.push({
+        type: 'rect',
+        xref: 'x',
+        yref: 'paper',
+        x0: rangeStart > viewStart! ? rangeStart : viewStart!,
+        x1: rangeEnd < viewEnd! ? rangeEnd : viewEnd!,
+        y0: 0,
+        y1: 1,
+        fillcolor: 'rgba(46, 125, 50, 0.08)',
+        line: { color: 'rgba(46, 125, 50, 0.5)', width: 2, dash: 'dot' },
+        layer: 'below',
+      });
+    }
+  }
 
   const title =
     mode === 'month'
@@ -124,33 +309,79 @@ export function EnergyChart({ data, year }: Props) {
         </div>
 
         {mode === 'month' && (
-          <select value={selectedMonth} onChange={(e) => setSelectedMonth(Number(e.target.value))} className="period-selector">
-            {MONTH_NAMES.map((name, idx) => (
-              <option key={idx} value={idx}>
-                {name}
-              </option>
-            ))}
-          </select>
+          <div className="period-nav">
+            <button className="nav-arrow" disabled={selectedMonth <= 0 && !onYearChange} onClick={() => {
+              if (selectedMonth <= 0 && onYearChange) {
+                onYearChange(year - 1);
+                setSelectedMonth(11);
+              } else {
+                setSelectedMonth(selectedMonth - 1);
+              }
+            }}>&lsaquo;</button>
+            <select value={selectedMonth} onChange={(e) => setSelectedMonth(Number(e.target.value))} className="period-selector">
+              {MONTH_NAMES.map((name, idx) => (
+                <option key={idx} value={idx}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <button className="nav-arrow" disabled={selectedMonth >= 11 && !onYearChange} onClick={() => {
+              if (selectedMonth >= 11 && onYearChange) {
+                onYearChange(year + 1);
+                setSelectedMonth(0);
+              } else {
+                setSelectedMonth(selectedMonth + 1);
+              }
+            }}>&rsaquo;</button>
+          </div>
         )}
 
         {mode === 'week' && (
-          <select value={selectedWeek} onChange={(e) => setSelectedWeek(Number(e.target.value))} className="period-selector">
-            {Array.from({ length: weeksInYear }, (_, i) => (
-              <option key={i} value={i}>
-                Week {i + 1}
-              </option>
-            ))}
-          </select>
+          <div className="period-nav">
+            <button className="nav-arrow" disabled={selectedWeek <= 0 && !onYearChange} onClick={() => {
+              if (selectedWeek <= 0 && onYearChange) {
+                onYearChange(year - 1);
+                setSelectedWeek(getWeeksInYear(year - 1) - 1);
+              } else {
+                setSelectedWeek(selectedWeek - 1);
+              }
+            }}>&lsaquo;</button>
+            <select value={selectedWeek} onChange={(e) => setSelectedWeek(Number(e.target.value))} className="period-selector">
+              {Array.from({ length: weeksInYear }, (_, i) => (
+                <option key={i} value={i}>
+                  Week {i + 1}
+                </option>
+              ))}
+            </select>
+            <button className="nav-arrow" disabled={selectedWeek >= weeksInYear - 1 && !onYearChange} onClick={() => {
+              if (selectedWeek >= weeksInYear - 1 && onYearChange) {
+                onYearChange(year + 1);
+                setSelectedWeek(0);
+              } else {
+                setSelectedWeek(selectedWeek + 1);
+              }
+            }}>&rsaquo;</button>
+          </div>
         )}
 
         {mode === 'day' && (
-          <select value={selectedDay} onChange={(e) => setSelectedDay(e.target.value)} className="period-selector">
-            {daysInMonth.map((day) => (
-              <option key={day} value={day}>
-                {day}
-              </option>
-            ))}
-          </select>
+          <div className="period-nav">
+            <button className="nav-arrow" disabled={selectedDay === daysInMonth[0]} onClick={() => {
+              const idx = daysInMonth.indexOf(selectedDay);
+              if (idx > 0) setSelectedDay(daysInMonth[idx - 1]!);
+            }}>&lsaquo;</button>
+            <select value={selectedDay} onChange={(e) => setSelectedDay(e.target.value)} className="period-selector">
+              {daysInMonth.map((day) => (
+                <option key={day} value={day}>
+                  {day}
+                </option>
+              ))}
+            </select>
+            <button className="nav-arrow" disabled={selectedDay === daysInMonth[daysInMonth.length - 1]} onClick={() => {
+              const idx = daysInMonth.indexOf(selectedDay);
+              if (idx < daysInMonth.length - 1) setSelectedDay(daysInMonth[idx + 1]!);
+            }}>&rsaquo;</button>
+          </div>
         )}
       </div>
 
@@ -165,6 +396,7 @@ export function EnergyChart({ data, year }: Props) {
             hoverformat: hoverFormat,
           },
           yaxis: { title: { text: 'Power (MW)' } },
+          yaxis2: { overlaying: 'y', visible: false },
           hovermode: 'x unified',
           hoverlabel: {
             bgcolor: 'white',
@@ -179,10 +411,44 @@ export function EnergyChart({ data, year }: Props) {
           },
           margin: { t: 50, b: 100, l: 70, r: 20 },
           height: 550,
+          shapes,
         }}
         config={{ responsive: true, displayModeBar: false }}
         style={{ width: '100%' }}
       />
+
+      {hasSim && simResult && <SimStatsBar stats={simResult.stats} totalHours={simResult.hours.length} />}
+    </div>
+  );
+}
+
+function SimStatsBar({ stats, totalHours }: { stats: SimStats; totalHours: number }) {
+  return (
+    <div className="sim-stats">
+      <div className="sim-stat">
+        <span className="sim-stat-label">Unmet demand</span>
+        <span className="sim-stat-value">{formatGWh(stats.totalUnmetMWh)}</span>
+      </div>
+      <div className="sim-stat">
+        <span className="sim-stat-label">Hours with deficit</span>
+        <span className="sim-stat-value">
+          {stats.hoursWithUnmet} / {totalHours} ({((stats.hoursWithUnmet / totalHours) * 100).toFixed(1)}%)
+        </span>
+      </div>
+      <div className="sim-stat">
+        <span className="sim-stat-label">Peak deficit</span>
+        <span className="sim-stat-value">{Math.round(stats.maxUnmetMW)} MW</span>
+      </div>
+      <div className="sim-stat">
+        <span className="sim-stat-label">Curtailed</span>
+        <span className="sim-stat-value">{formatGWh(stats.totalCurtailedMWh)}</span>
+      </div>
+      {stats.totalHydroPumpedMWh > 0 && (
+        <div className="sim-stat">
+          <span className="sim-stat-label">Hydro pumped</span>
+          <span className="sim-stat-value">{formatGWh(stats.totalHydroPumpedMWh)}</span>
+        </div>
+      )}
     </div>
   );
 }
