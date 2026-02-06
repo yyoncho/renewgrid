@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback } from 'react';
+import { useMemo, useState, useCallback, useEffect } from 'react';
 import createPlotlyComponent from 'react-plotly.js/factory';
 // @ts-expect-error no types for basic-dist-min
 import Plotly from 'plotly.js-basic-dist-min';
@@ -68,6 +68,16 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
   const [mode, setMode] = useState<ViewMode>('month');
   const [selectedMonth, setSelectedMonth] = useState(0);
   const [selectedWeek, setSelectedWeek] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFullscreen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fullscreen]);
   const [selectedDay, setSelectedDay] = useState(() => {
     const firstDate = data[0]?.t.slice(0, 10) ?? `${year}-01-01`;
     return firstDate;
@@ -310,7 +320,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
         : `${selectedDay}`;
 
   return (
-    <div className="chart-container">
+    <div className={`chart-container${fullscreen ? ' chart-fullscreen' : ''}`}>
       <div className="chart-controls">
         <div className="mode-selector">
           <button className={mode === 'day' ? 'active' : ''} onClick={() => handleModeChange('day')}>
@@ -399,6 +409,14 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
             }}>&rsaquo;</button>
           </div>
         )}
+
+        <button
+          className="fullscreen-btn"
+          onClick={() => setFullscreen(!fullscreen)}
+          title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'}
+        >
+          {fullscreen ? '\u2716' : '\u26F6'}
+        </button>
       </div>
 
       <Plot
@@ -426,7 +444,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
             xanchor: 'left',
           },
           margin: { t: 50, b: 100, l: 70, r: 20 },
-          height: 550,
+          height: fullscreen ? window.innerHeight - 200 : 550,
           shapes,
         }}
         config={{ responsive: true, displayModeBar: false }}
