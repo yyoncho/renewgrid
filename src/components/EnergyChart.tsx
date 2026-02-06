@@ -70,13 +70,24 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
   const [selectedWeek, setSelectedWeek] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
 
+  const [chartHeight, setChartHeight] = useState(550);
+
   useEffect(() => {
-    if (!fullscreen) return;
+    if (!fullscreen) {
+      setChartHeight(550);
+      return;
+    }
+    const updateHeight = () => setChartHeight(window.innerHeight - 200);
+    updateHeight();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setFullscreen(false);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('resize', updateHeight);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', updateHeight);
+    };
   }, [fullscreen]);
   const [selectedDay, setSelectedDay] = useState(() => {
     const firstDate = data[0]?.t.slice(0, 10) ?? `${year}-01-01`;
@@ -444,7 +455,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
             xanchor: 'left',
           },
           margin: { t: 50, b: 100, l: 70, r: 20 },
-          height: fullscreen ? window.innerHeight - 200 : 550,
+          height: chartHeight,
           shapes,
         }}
         config={{ responsive: true, displayModeBar: false }}
