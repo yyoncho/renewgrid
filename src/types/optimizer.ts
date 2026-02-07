@@ -11,6 +11,8 @@ export interface CostParams {
   amortizationYears: number;    // Years to amortize CAPEX against annual OPEX
   existingBatteryMWh: number;   // Already-built battery capacity (no CAPEX)
   exportPricePerMWh: number;    // EUR/MWh revenue for curtailed/exported energy
+  installedSolarMW: number;     // Actual installed solar capacity (for cost calc)
+  installedWindMW: number;      // Actual installed wind capacity (for cost calc)
 }
 
 export const DEFAULT_COST_PARAMS: CostParams = {
@@ -22,6 +24,8 @@ export const DEFAULT_COST_PARAMS: CostParams = {
   amortizationYears: 25,
   existingBatteryMWh: 15000,
   exportPricePerMWh: 0,
+  installedSolarMW: 5000,
+  installedWindMW: 700,
 };
 
 /** Search bounds for each optimized variable */
@@ -48,8 +52,6 @@ export interface OptimizerRequest {
   data: HourlyRecord[];
   hydroFilling?: HydroFillingRecord[];
   historicalMinMWh: number;
-  baseSolarMW: number;
-  baseWindMW: number;
 }
 
 /** Messages from worker to main thread */

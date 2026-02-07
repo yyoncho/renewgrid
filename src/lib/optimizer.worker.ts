@@ -13,8 +13,6 @@ self.onmessage = (e: MessageEvent<OptimizerRequest>) => {
       data: msg.data,
       hydroFilling: msg.hydroFilling,
       historicalMinMWh: msg.historicalMinMWh,
-      baseSolarMW: msg.baseSolarMW,
-      baseWindMW: msg.baseWindMW,
       onProgress: (iteration, totalIterations, bestCost) => {
         const response: OptimizerResponse = { type: 'progress', iteration, totalIterations, bestCost };
         self.postMessage(response);

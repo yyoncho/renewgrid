@@ -43,8 +43,6 @@ export function useOptimizer() {
     data: HourlyRecord[],
     hydroFilling: HydroFillingRecord[] | undefined,
     historicalMinMWh: number,
-    baseSolarMW: number,
-    baseWindMW: number,
   ) => {
     cancel();
 
@@ -101,8 +99,6 @@ export function useOptimizer() {
       data,
       hydroFilling,
       historicalMinMWh,
-      baseSolarMW,
-      baseWindMW,
     });
   }, [cancel]);
 

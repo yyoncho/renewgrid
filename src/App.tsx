@@ -12,7 +12,7 @@ import { DEFAULT_PARAMS } from './types/simulator';
 import { DEFAULT_COST_PARAMS, DEFAULT_BOUNDS } from './types/optimizer';
 import type { SimulatorParams } from './types/simulator';
 import type { CostParams } from './types/optimizer';
-import type { HourlyRecord } from './types';
+
 
 // --- URL hash state encoding/decoding ---
 
@@ -50,6 +50,7 @@ const COST_NUM_KEYS: (keyof CostParams)[] = [
   'solarCostPerKW', 'windCostPerKW', 'batteryCostPerKW',
   'batteryCostPerKWh', 'backupCostPerMWh', 'amortizationYears',
   'existingBatteryMWh', 'exportPricePerMWh',
+  'installedSolarMW', 'installedWindMW',
 ];
 
 function stateToHash(state: AppState): string {
@@ -178,18 +179,6 @@ function hashToState(): AppState {
   return { year, simOpen, simParams, chartView, costParams };
 }
 
-function computeBaseMW(data: HourlyRecord[]): { baseSolarMW: number; baseWindMW: number } {
-  let maxSolar = 0;
-  let maxWind = 0;
-  for (const hour of data) {
-    const solar = hour.solar ?? 0;
-    const wind = (hour.wind_onshore ?? 0) + (hour.wind_offshore ?? 0);
-    if (solar > maxSolar) maxSolar = solar;
-    if (wind > maxWind) maxWind = wind;
-  }
-  return { baseSolarMW: maxSolar, baseWindMW: maxWind };
-}
-
 // --- App ---
 
 export function App() {
@@ -204,11 +193,6 @@ export function App() {
   const optimizer = useOptimizer();
 
   const historicalMinMWh = hydroStats?.minFillingMWh ?? 0;
-
-  const baseMW = useMemo(() => {
-    if (!data) return { baseSolarMW: 0, baseWindMW: 0 };
-    return computeBaseMW(data.data);
-  }, [data]);
 
   // Sync state → URL hash
   const updateHash = useCallback(() => {
@@ -243,10 +227,8 @@ export function App() {
       data.data,
       data.hydroFilling,
       historicalMinMWh,
-      baseMW.baseSolarMW,
-      baseMW.baseWindMW,
     );
-  }, [costParams, simParams, data, historicalMinMWh, baseMW, optimizer]);
+  }, [costParams, simParams, data, historicalMinMWh, optimizer]);
 
   const handleApplyResult = useCallback(() => {
     if (!optimizer.result) return;
@@ -313,8 +295,6 @@ export function App() {
             optimizerProgress={optimizer.progress}
             optimizerResult={optimizer.result}
             optimizerError={optimizer.error}
-            baseSolarMW={baseMW.baseSolarMW}
-            baseWindMW={baseMW.baseWindMW}
             simResult={simResult}
           />
         )}

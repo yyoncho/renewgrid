@@ -27,8 +27,6 @@ interface PanelProps {
   optimizerProgress: OptimizerProgress | null;
   optimizerResult: OptimizerResult | null;
   optimizerError: string | null;
-  baseSolarMW: number;
-  baseWindMW: number;
   simResult: { stats: SimStats } | null;
 }
 
@@ -129,17 +127,17 @@ export function SimulatorPanel({
   costParams, onCostParamsChange,
   onOptimize, onApplyResult, onCancelOptimize,
   optimizerStatus, optimizerProgress, optimizerResult, optimizerError,
-  baseSolarMW, baseWindMW, simResult,
+  simResult,
 }: PanelProps) {
   const [costOpen, setCostOpen] = useState(false);
 
   const systemCost = useMemo(() => {
     if (!simResult) return null;
     return computeTotalCost(
-      params, costParams, baseSolarMW, baseWindMW,
+      params, costParams,
       simResult.stats.totalBackupMWh, simResult.stats.totalCurtailedMWh,
     );
-  }, [params, costParams, baseSolarMW, baseWindMW, simResult]);
+  }, [params, costParams, simResult]);
 
   const update = useCallback(
     (patch: Partial<SimulatorParams>) => {
@@ -389,6 +387,22 @@ export function SimulatorPanel({
               onChange={(v) => updateCost({ exportPricePerMWh: v })}
               min={0}
               step={5}
+            />
+            <NumberInput
+              label="Installed Solar"
+              value={costParams.installedSolarMW}
+              unit="MW"
+              onChange={(v) => updateCost({ installedSolarMW: v })}
+              min={0}
+              step={100}
+            />
+            <NumberInput
+              label="Installed Wind"
+              value={costParams.installedWindMW}
+              unit="MW"
+              onChange={(v) => updateCost({ installedWindMW: v })}
+              min={0}
+              step={100}
             />
           </div>
         )}
