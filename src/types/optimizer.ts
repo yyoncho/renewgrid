@@ -45,7 +45,7 @@ export const DEFAULT_BOUNDS: OptimizationBounds = {
   windScale: [1, 30],
   solarScale: [1, 30],
   batteryPowerMW: [0, 50000],
-  batteryCapacityMWh: [0, 200000],
+  batteryCapacityMWh: [0, 5000000],  // up to 5 TWh for weekly/monthly storage
   backupPowerMW: [0, 10000],
 };
 

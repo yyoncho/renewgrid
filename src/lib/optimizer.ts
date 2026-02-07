@@ -82,6 +82,8 @@ const STARTING_POINTS: Record<OptVar, number>[] = [
   { windScale: 15, solarScale: 5, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
   { windScale: 5, solarScale: 15, batteryPowerMW: 5000, batteryCapacityMWh: 30000 },
   { windScale: 10, solarScale: 10, batteryPowerMW: 20000, batteryCapacityMWh: 100000 },
+  // Storage-heavy: explore weekly/monthly battery storage
+  { windScale: 10, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 2000000 },
 ];
 
 function coordinateDescent(
