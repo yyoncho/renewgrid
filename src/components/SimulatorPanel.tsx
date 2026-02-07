@@ -338,13 +338,7 @@ export function SimulatorPanel({
           step={10}
         />
 
-        {optimizerStatus === 'idle' && (
-          <button className="sim-optimize-btn" onClick={onOptimize}>
-            Find Optimal Configuration
-          </button>
-        )}
-
-        {optimizerStatus === 'running' && (
+        {optimizerStatus === 'running' ? (
           <div className="sim-optimizer-progress">
             <div className="sim-progress-bar">
               <div
@@ -359,6 +353,10 @@ export function SimulatorPanel({
             </p>
             <button className="sim-link-btn" onClick={onCancelOptimize}>Cancel</button>
           </div>
+        ) : (
+          <button className="sim-optimize-btn" onClick={onOptimize}>
+            Find Optimal Configuration
+          </button>
         )}
 
         {optimizerStatus === 'done' && optimizerResult && (
@@ -370,21 +368,15 @@ export function SimulatorPanel({
               <div className="sim-optimizer-total">Total: EUR {formatCost(optimizerResult.totalCost)}</div>
             </div>
             <CostBreakdownDisplay breakdown={optimizerResult.breakdown} />
-            <div className="sim-optimizer-actions">
-              <button className="sim-optimize-btn" onClick={onApplyResult}>
-                Apply Result
-              </button>
-              <button className="sim-link-btn" onClick={onOptimize}>
-                Re-run
-              </button>
-            </div>
+            <button className="sim-optimize-btn" onClick={onApplyResult}>
+              Apply Result
+            </button>
           </div>
         )}
 
         {optimizerStatus === 'error' && (
           <div className="sim-optimizer-error">
             <p className="sim-hint" style={{ color: '#e74c3c' }}>Error: {optimizerError}</p>
-            <button className="sim-link-btn" onClick={onOptimize}>Retry</button>
           </div>
         )}
       </section>
