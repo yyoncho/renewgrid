@@ -12,10 +12,20 @@ import type { SimulatorParams } from './types/simulator';
 
 // --- URL hash state encoding/decoding ---
 
+type ViewMode = 'day' | 'week' | 'month';
+
+interface ChartView {
+  mode: ViewMode;
+  month: number;
+  week: number;
+  day: string;
+}
+
 interface AppState {
   year: number;
   simOpen: boolean;
   simParams: SimulatorParams;
+  chartView: ChartView;
 }
 
 const BOOL_KEYS: (keyof SimulatorParams)[] = [
@@ -35,6 +45,13 @@ function stateToHash(state: AppState): string {
   const p = new URLSearchParams();
   p.set('y', String(state.year));
   if (state.simOpen) p.set('sim', '1');
+
+  // Chart view params (only non-defaults)
+  const cv = state.chartView;
+  if (cv.mode !== 'month') p.set('view', cv.mode);
+  if (cv.mode === 'month' && cv.month !== 0) p.set('m', String(cv.month));
+  if (cv.mode === 'week' && cv.week !== 0) p.set('w', String(cv.week));
+  if (cv.mode === 'day') p.set('d', cv.day);
 
   const sp = state.simParams;
   const def = DEFAULT_PARAMS;
@@ -72,16 +89,28 @@ function defaultDatesForYear(year: number): { simStartDate: string; simEndDate: 
   };
 }
 
+function defaultChartView(year: number): ChartView {
+  return { mode: 'month', month: 0, week: 0, day: `${year}-01-01` };
+}
+
 function hashToState(): AppState {
   const hash = window.location.hash.slice(1);
   if (!hash) {
     const dates = defaultDatesForYear(2025);
-    return { year: 2025, simOpen: true, simParams: { ...DEFAULT_PARAMS, ...dates } };
+    return { year: 2025, simOpen: true, simParams: { ...DEFAULT_PARAMS, ...dates }, chartView: defaultChartView(2025) };
   }
 
   const p = new URLSearchParams(hash);
   const year = p.has('y') ? Number(p.get('y')) : 2025;
   const simOpen = p.get('sim') === '1';
+
+  // Chart view
+  const chartView = defaultChartView(year);
+  const viewParam = p.get('view');
+  if (viewParam === 'day' || viewParam === 'week') chartView.mode = viewParam;
+  if (p.has('m')) chartView.month = Number(p.get('m')) || 0;
+  if (p.has('w')) chartView.week = Number(p.get('w')) || 0;
+  if (p.has('d')) chartView.day = p.get('d')!;
 
   const simParams = { ...DEFAULT_PARAMS };
 
@@ -114,7 +143,7 @@ function hashToState(): AppState {
     if (simParams.simEndDate === null) simParams.simEndDate = dates.simEndDate;
   }
 
-  return { year, simOpen, simParams };
+  return { year, simOpen, simParams, chartView };
 }
 
 // --- App ---
@@ -124,6 +153,7 @@ export function App() {
   const [year, setYear] = useState(initial.year);
   const [simOpen, setSimOpen] = useState(initial.simOpen);
   const [simParams, setSimParams] = useState<SimulatorParams>(initial.simParams);
+  const [chartView, setChartView] = useState<ChartView>(initial.chartView);
   const { data, loading, error } = useYearData(year);
   const hydroStats = useHydroStats();
 
@@ -131,12 +161,12 @@ export function App() {
 
   // Sync state → URL hash
   const updateHash = useCallback(() => {
-    const hash = stateToHash({ year, simOpen, simParams });
+    const hash = stateToHash({ year, simOpen, simParams, chartView });
     const newUrl = `${window.location.pathname}#${hash}`;
     if (window.location.hash.slice(1) !== hash) {
       window.history.replaceState(null, '', newUrl);
     }
-  }, [year, simOpen, simParams]);
+  }, [year, simOpen, simParams, chartView]);
 
   useEffect(() => {
     updateHash();
@@ -174,6 +204,8 @@ export function App() {
                 onYearChange={handleYearChange}
                 simParams={simOpen ? simParams : undefined}
                 simResult={simResult}
+                chartView={chartView}
+                onChartViewChange={setChartView}
               />
               {simResult && (
                 <StorageLevelChart

@@ -246,23 +246,6 @@ export function SimulatorPanel({ params, onChange, hydroStats, year }: PanelProp
           </p>
         </div>
 
-        <h4>Pumped Storage</h4>
-        <p className="sim-hint">Charge hydro from excess generation (0 = disabled)</p>
-        <NumberInput
-          label="Pump Power"
-          value={params.hydroPumpPowerMW}
-          unit="MW"
-          onChange={(v) => update({ hydroPumpPowerMW: v })}
-        />
-        <NumberInput
-          label="Pump Efficiency"
-          value={Math.round(params.hydroPumpEfficiency * 100)}
-          unit="%"
-          onChange={(v) => update({ hydroPumpEfficiency: v / 100 })}
-          min={50}
-          max={100}
-          step={1}
-        />
       </section>
     </div>
   );

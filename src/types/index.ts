@@ -86,26 +86,26 @@ export const GENERATION_KEYS: GenerationKey[] = [
 ];
 
 export const GENERATION_COLORS: Record<GenerationKey, string> = {
-  nuclear: '#9b59b6',
-  fossil_lignite: '#8b4513',
-  fossil_hard_coal: '#555555',
-  fossil_coal_gas: '#777777',
-  fossil_gas: '#e67e22',
-  fossil_oil: '#2c3e50',
-  fossil_oil_shale: '#6c5b7b',
-  fossil_peat: '#a0522d',
-  biomass: '#27ae60',
-  waste: '#95a5a6',
+  nuclear: 'rgb(255,0,0)',
+  fossil_lignite: 'rgb(100,80,60)',
+  fossil_hard_coal: 'rgb(50,50,50)',
+  fossil_coal_gas: 'rgb(80,80,80)',
+  fossil_gas: 'rgb(250,150,75)',
+  fossil_oil: 'rgb(125,100,75)',
+  fossil_oil_shale: 'rgb(100,85,70)',
+  fossil_peat: 'rgb(110,90,60)',
+  biomass: 'rgb(0,150,50)',
+  waste: 'rgb(84,48,5)',
   geothermal: '#e74c3c',
-  hydro_reservoir: '#2e8b57',
-  hydro_ror: '#66cdaa',
-  hydro_pumped: '#8fbc8f',
+  hydro_reservoir: 'rgb(175,200,255)',
+  hydro_ror: 'rgb(0,0,200)',
+  hydro_pumped: '#cccccc',
   marine: '#1abc9c',
-  solar: '#f4c430',
-  wind_onshore: '#4a90d9',
-  wind_offshore: '#1a5276',
+  solar: 'rgb(255,205,100)',
+  wind_onshore: 'rgb(195,215,185)',
+  wind_offshore: 'rgb(155,175,145)',
   other_renewable: '#45b39d',
-  other: '#bdc3c7',
+  other: 'rgb(125,25,125)',
 };
 
 export const GENERATION_LABELS: Record<GenerationKey, string> = {
@@ -128,7 +128,7 @@ export const GENERATION_LABELS: Record<GenerationKey, string> = {
   wind_onshore: 'Wind Onshore',
   wind_offshore: 'Wind Offshore',
   other_renewable: 'Other Renewable',
-  other: 'Other',
+  other: 'Import',
 };
 
 export interface HydroStats {

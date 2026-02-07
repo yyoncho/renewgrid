@@ -373,6 +373,17 @@ header h1 {
   color: #2c3e50;
 }
 
+.sim-stat-clickable {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+}
+
+.sim-stat-clickable:hover {
+  background: #e8f5e9;
+  border-radius: 4px;
+}
+
 /* Loading & error */
 .loading-spinner {
   text-align: center;

@@ -9,15 +9,24 @@ import type { SimHour, SimStats } from '../lib/simulate';
 
 const Plot = createPlotlyComponent(Plotly);
 
+type ViewMode = 'day' | 'week' | 'month';
+
+interface ChartView {
+  mode: ViewMode;
+  month: number;
+  week: number;
+  day: string;
+}
+
 interface Props {
   data: HourlyRecord[];
   year: number;
   onYearChange?: (year: number) => void;
   simParams?: SimulatorParams;
   simResult?: { hours: SimHour[]; stats: SimStats } | null;
+  chartView: ChartView;
+  onChartViewChange: (view: ChartView) => void;
 }
-
-type ViewMode = 'day' | 'week' | 'month';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -64,10 +73,17 @@ function formatGWh(mwh: number): string {
   return `${Math.round(mwh)} MWh`;
 }
 
-export function EnergyChart({ data, year, onYearChange, simParams, simResult }: Props) {
-  const [mode, setMode] = useState<ViewMode>('month');
-  const [selectedMonth, setSelectedMonth] = useState(0);
-  const [selectedWeek, setSelectedWeek] = useState(0);
+export function EnergyChart({ data, year, onYearChange, simParams, simResult, chartView, onChartViewChange }: Props) {
+  const mode = chartView.mode;
+  const selectedMonth = chartView.month;
+  const selectedWeek = chartView.week;
+  const selectedDay = chartView.day;
+
+  const setMode = useCallback((m: ViewMode) => onChartViewChange({ ...chartView, mode: m }), [chartView, onChartViewChange]);
+  const setSelectedMonth = useCallback((v: number) => onChartViewChange({ ...chartView, month: v }), [chartView, onChartViewChange]);
+  const setSelectedWeek = useCallback((v: number) => onChartViewChange({ ...chartView, week: v }), [chartView, onChartViewChange]);
+  const setSelectedDay = useCallback((v: string) => onChartViewChange({ ...chartView, day: v }), [chartView, onChartViewChange]);
+
   const [fullscreen, setFullscreen] = useState(false);
 
   const [chartHeight, setChartHeight] = useState(550);
@@ -89,10 +105,6 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
       window.removeEventListener('resize', updateHeight);
     };
   }, [fullscreen]);
-  const [selectedDay, setSelectedDay] = useState(() => {
-    const firstDate = data[0]?.t.slice(0, 10) ?? `${year}-01-01`;
-    return firstDate;
-  });
 
   const weeksInYear = useMemo(() => getWeeksInYear(year), [year]);
 
@@ -116,7 +128,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
 
   const handleModeChange = useCallback((newMode: ViewMode) => {
     setMode(newMode);
-  }, []);
+  }, [setMode]);
 
   // Filter generation keys to only those with non-zero data in the full dataset
   const activeKeys = useMemo(() => {
@@ -431,6 +443,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
       </div>
 
       <Plot
+        key={fullscreen ? 'fs' : 'normal'}
         data={traces}
         layout={{
           title: { text: title },
@@ -464,12 +477,21 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult }: 
         style={{ width: '100%' }}
       />
 
-      {hasSim && simResult && <SimStatsBar stats={simResult.stats} totalHours={simResult.hours.length} />}
+      {hasSim && simResult && <SimStatsBar stats={simResult.stats} totalHours={simResult.hours.length} year={year} onChartViewChange={onChartViewChange} />}
     </div>
   );
 }
 
-function SimStatsBar({ stats, totalHours }: { stats: SimStats; totalHours: number }) {
+function SimStatsBar({ stats, totalHours, year, onChartViewChange }: { stats: SimStats; totalHours: number; year: number; onChartViewChange: (view: ChartView) => void }) {
+  const handlePeakClick = useCallback(() => {
+    if (!stats.maxUnmetTimestamp) return;
+    const d = new Date(stats.maxUnmetTimestamp);
+    const startOfYear = new Date(Date.UTC(year, 0, 1));
+    const dayOfYear = Math.floor((d.getTime() - startOfYear.getTime()) / 86_400_000);
+    const week = Math.floor(dayOfYear / 7);
+    onChartViewChange({ mode: 'week', month: d.getUTCMonth(), week, day: stats.maxUnmetTimestamp.slice(0, 10) });
+  }, [stats.maxUnmetTimestamp, year, onChartViewChange]);
+
   return (
     <div className="sim-stats">
       <div className="sim-stat">
@@ -482,7 +504,7 @@ function SimStatsBar({ stats, totalHours }: { stats: SimStats; totalHours: numbe
           {stats.hoursWithUnmet} / {totalHours} ({((stats.hoursWithUnmet / totalHours) * 100).toFixed(1)}%)
         </span>
       </div>
-      <div className="sim-stat">
+      <div className="sim-stat sim-stat-clickable" onClick={handlePeakClick}>
         <span className="sim-stat-label">Peak deficit</span>
         <span className="sim-stat-value">{Math.round(stats.maxUnmetMW)} MW</span>
       </div>

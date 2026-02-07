@@ -5,7 +5,6 @@ import type { SimulatorParams } from '../types/simulator';
 const COAL_KEYS = new Set<GenerationKey>(['fossil_lignite', 'fossil_hard_coal', 'fossil_coal_gas']);
 const GAS_KEYS = new Set<GenerationKey>(['fossil_gas']);
 const NUCLEAR_KEYS = new Set<GenerationKey>(['nuclear']);
-const IMPORT_KEYS = new Set<GenerationKey>(['other']);
 const WIND_KEYS = new Set<GenerationKey>(['wind_onshore', 'wind_offshore']);
 const SOLAR_KEYS = new Set<GenerationKey>(['solar']);
 
@@ -34,6 +33,7 @@ export interface SimStats {
   totalCurtailedMWh: number;
   hoursWithUnmet: number;
   maxUnmetMW: number;
+  maxUnmetTimestamp: string;
   totalHydroSavedMWh: number;
   totalHydroPumpedMWh: number;
   finalHydroSocPct: number;
@@ -121,6 +121,7 @@ export function simulate(
   let totalCurtailedMWh = 0;
   let hoursWithUnmet = 0;
   let maxUnmetMW = 0;
+  let maxUnmetTimestamp = '';
   let totalHydroSavedMWh = 0;
   let totalHydroPumpedMWh = 0;
 
@@ -131,58 +132,94 @@ export function simulate(
     let totalGen = 0;
     let hydroDispatchableGen = 0;
 
+    // First pass: compute all non-import generation
+    let domesticGen = 0;
     for (const key of GENERATION_KEYS) {
+      if (key === 'other') continue;
       let value = hour[key] ?? 0;
       if (params.replaceCoal && COAL_KEYS.has(key)) value = 0;
       if (params.replaceGas && GAS_KEYS.has(key)) value = 0;
       if (params.replaceNuclear && NUCLEAR_KEYS.has(key)) value = 0;
-      if (params.replaceImport && IMPORT_KEYS.has(key)) value = 0;
       if (WIND_KEYS.has(key)) value *= params.windScale;
       if (SOLAR_KEYS.has(key)) value *= params.solarScale;
       generation[key] = value;
-      totalGen += value;
+      domesticGen += value;
       if (HYDRO_DISPATCHABLE_KEYS.has(key)) hydroDispatchableGen += value;
     }
+
+    // Derive import as demand - domestic generation (positive = importing)
+    const importValue = params.replaceImport ? 0 : Math.max(0, demand - domesticGen);
+    generation['other'] = importValue;
+    totalGen = domesticGen + importValue;
 
     return { t: hour.t, demand, generation, totalGen, hydroDispatchableGen };
   });
 
-  // --- Prefix sums for O(1) look-ahead deficit queries ---
-  // deficitPrefix[i] = sum of max(0, gap) for hours 0..i-1
-  const deficitPrefix = new Float64Array(precomputed.length + 1);
-  for (let i = 0; i < precomputed.length; i++) {
-    const gap = precomputed[i]!.demand - precomputed[i]!.totalGen;
-    deficitPrefix[i + 1] = deficitPrefix[i]! + Math.max(0, gap);
-  }
-
-  function getLookAheadDeficit(idx: number): number {
+  // --- Look-ahead: simulate battery SOC forward to check if it can handle the window ---
+  function canBatteryCoverLookAhead(idx: number, currentBatterySOC: number): boolean {
     const endIdx = Math.min(idx + LOOKAHEAD_HOURS, precomputed.length);
-    return deficitPrefix[endIdx]! - deficitPrefix[idx]!;
+    let soc = currentBatterySOC;
+    for (let j = idx; j < endIdx; j++) {
+      const p = precomputed[j]!;
+      const gap = p.demand - (p.totalGen - p.hydroDispatchableGen);
+      if (gap > 0) {
+        soc -= Math.min(gap, params.batteryPowerMW);
+      } else {
+        soc += (-gap) * BATTERY_EFFICIENCY;
+        if (soc > params.batteryCapacityMWh) soc = params.batteryCapacityMWh;
+      }
+      if (soc < 0) return false;
+    }
+    return true;
   }
 
   // --- Pass 2: Dispatch with look-ahead ---
   const hours = precomputed.map((pre, idx) => {
-    // Clone generation so hydro-saving can mutate it
+    // Clone generation and strip dispatchable hydro — it goes through storage
     const generation = { ...pre.generation };
     const { demand, hydroDispatchableGen } = pre;
 
-    let gap = demand - pre.totalGen;
+    // Route all dispatchable hydro into reservoir storage (100% efficient)
+    if (hydroDispatchableGen > 0) {
+      const hydroRoom = hydroCapMWh - hydroSOC;
+      const saved = Math.min(hydroDispatchableGen, hydroRoom);
+      hydroSOC += saved;
+      totalHydroSavedMWh += saved;
+      for (const key of HYDRO_DISPATCHABLE_KEYS) {
+        generation[key] = 0;
+      }
+    }
+
+    // Gap is now computed without hydro dispatchable generation
+    let gap = demand - (pre.totalGen - hydroDispatchableGen);
     let batteryDischarge = 0;
     let batteryChargeIn = 0;
     let hydroDispatch = 0;
-    let hydroSaved = 0;
     let hydroPumpedIn = 0;
     let backupGen = 0;
     let curtailed = 0;
     let unmetDemand = 0;
 
     if (gap > 0) {
-      // Look-ahead: can hydro cover the next 72h of deficit?
-      const upcomingDeficit = getLookAheadDeficit(idx);
-      const hydroFirst = hydroSOC >= upcomingDeficit;
+      // Look-ahead: simulate battery forward — can it handle the next 72h
+      // including daily recharge cycles?
+      const batteryCanCover = canBatteryCoverLookAhead(idx, batterySOC);
 
-      if (hydroFirst) {
-        // Hydro has plenty — use it first, preserve battery for peaks
+      if (batteryCanCover) {
+        // Battery can handle upcoming deficits — use battery, preserve hydro
+        const bd = Math.min(gap, params.batteryPowerMW, batterySOC);
+        batteryDischarge = bd;
+        batterySOC -= bd;
+        gap -= bd;
+
+        if (gap > 0) {
+          const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
+          hydroDispatch = hd;
+          hydroSOC -= hd;
+          gap -= hd;
+        }
+      } else {
+        // Battery can't cover upcoming deficits — bring in hydro
         const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
         hydroDispatch = hd;
         hydroSOC -= hd;
@@ -194,18 +231,24 @@ export function simulate(
           batterySOC -= bd;
           gap -= bd;
         }
-      } else {
-        // Hydro is running low — use battery first, preserve hydro
-        const bd = Math.min(gap, params.batteryPowerMW, batterySOC);
-        batteryDischarge = bd;
-        batterySOC -= bd;
-        gap -= bd;
 
-        if (gap > 0) {
-          const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
-          hydroDispatch = hd;
-          hydroSOC -= hd;
-          gap -= hd;
+        // Use spare hydro power to charge batteries for upcoming peaks
+        // where hydro's power rate alone won't be enough
+        if (batteryDischarge === 0) {
+          const sparePower = params.hydroPowerMW - hydroDispatch;
+          if (sparePower > 0 && hydroSOC > 0) {
+            const batteryRoom = params.batteryCapacityMWh - batterySOC;
+            const chargeRate = Math.min(
+              sparePower, hydroSOC,
+              batteryRoom / BATTERY_EFFICIENCY,
+            );
+            if (chargeRate > 0) {
+              hydroDispatch += chargeRate;
+              hydroSOC -= chargeRate;
+              batterySOC += chargeRate * BATTERY_EFFICIENCY;
+              batteryChargeIn = chargeRate;
+            }
+          }
         }
       }
 
@@ -218,34 +261,16 @@ export function simulate(
 
       unmetDemand = Math.max(0, gap);
     } else {
-      // Excess: charge battery → save hydro → pump hydro → curtail
+      // Excess: charge battery → pump hydro → curtail
       let excess = -gap;
 
       // Charge battery
       const batteryRoom = params.batteryCapacityMWh - batterySOC;
-      const batteryCharge = Math.min(excess, params.batteryPowerMW, batteryRoom / BATTERY_EFFICIENCY);
+      const batteryCharge = Math.min(excess, batteryRoom / BATTERY_EFFICIENCY);
       if (batteryCharge > 0) {
         batterySOC += batteryCharge * BATTERY_EFFICIENCY;
         batteryChargeIn = batteryCharge;
         excess -= batteryCharge;
-      }
-
-      // Save hydro: reduce dispatchable hydro generation, preserve reservoir water.
-      // This is 100% efficient — the water simply stays in the reservoir.
-      if (excess > 0 && hydroDispatchableGen > 0) {
-        const hydroRoom = hydroCapMWh - hydroSOC;
-        const saveable = Math.min(excess, hydroDispatchableGen, hydroRoom);
-        if (saveable > 0) {
-          hydroSOC += saveable;
-          hydroSaved = saveable;
-          totalHydroSavedMWh += saveable;
-          // Reduce generation values proportionally (shows reduced dispatch in chart)
-          const ratio = saveable / hydroDispatchableGen;
-          for (const key of HYDRO_DISPATCHABLE_KEYS) {
-            generation[key] *= (1 - ratio);
-          }
-          excess -= saveable;
-        }
       }
 
       // Pump hydro (if enabled)
@@ -266,12 +291,12 @@ export function simulate(
     totalUnmetMWh += unmetDemand;
     totalCurtailedMWh += curtailed;
     if (unmetDemand > 0) hoursWithUnmet++;
-    if (unmetDemand > maxUnmetMW) maxUnmetMW = unmetDemand;
+    if (unmetDemand > maxUnmetMW) { maxUnmetMW = unmetDemand; maxUnmetTimestamp = pre.t; }
 
     return {
       t: pre.t, demand, generation,
       batteryDischarge, batteryChargeIn, batterySOC,
-      hydroDispatch, hydroSaved, hydroPumpedIn, hydroSOC,
+      hydroDispatch, hydroSaved: hydroDispatchableGen, hydroPumpedIn, hydroSOC,
       backupGen, curtailed, unmetDemand,
     };
   });
@@ -284,7 +309,7 @@ export function simulate(
   return {
     hours,
     stats: {
-      totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW,
+      totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
       totalHydroSavedMWh, totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
     },
   };
