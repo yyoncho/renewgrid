@@ -29,6 +29,7 @@ export interface SimHour {
 }
 
 export interface SimStats {
+  totalDemandMWh: number;
   totalUnmetMWh: number;
   totalCurtailedMWh: number;
   hoursWithUnmet: number;
@@ -117,6 +118,7 @@ export function simulate(
   // Clamp to capacity
   hydroSOC = Math.min(hydroSOC, hydroCapMWh);
 
+  let totalDemandMWh = 0;
   let totalUnmetMWh = 0;
   let totalCurtailedMWh = 0;
   let hoursWithUnmet = 0;
@@ -288,6 +290,7 @@ export function simulate(
       curtailed = excess;
     }
 
+    totalDemandMWh += demand;
     totalUnmetMWh += unmetDemand;
     totalCurtailedMWh += curtailed;
     totalBackupMWh += backupGen;
@@ -310,7 +313,7 @@ export function simulate(
   return {
     hours,
     stats: {
-      totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
+      totalDemandMWh, totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
       totalBackupMWh, totalHydroSavedMWh, totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
     },
   };

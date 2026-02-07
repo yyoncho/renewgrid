@@ -124,3 +124,53 @@ describe('computeTotalCost', () => {
     expect(cost.windCapex).toBe(0);
   });
 });
+
+describe('LCOE', () => {
+  const ZERO_PARAMS: SimulatorParams = {
+    ...BASE_PARAMS,
+    solarScale: 1,
+    windScale: 1,
+    batteryPowerMW: 0,
+    batteryCapacityMWh: 0,
+    backupPowerMW: 0,
+  };
+
+  it('LCOE = total cost / lifetime energy delivered', () => {
+    // backupOpex: 1000 MWh * 120 EUR/MWh * 25 years = 3M EUR
+    // demand served: 5000 MWh/year * 25 years = 125,000 MWh
+    // LCOE = 3,000,000 / 125,000 = 24 EUR/MWh
+    const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 5000 };
+    const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 1000, 0, 0, 5000);
+    expect(cost.lcoe).toBeCloseTo(cost.totalCost / (5000 * DEFAULT_COST_PARAMS.amortizationYears));
+  });
+
+  it('LCOE is zero when no demand is served', () => {
+    const cost = computeTotalCost(ZERO_PARAMS, DEFAULT_COST_PARAMS, 0, 0, 0, 0);
+    expect(cost.lcoe).toBe(0);
+  });
+
+  it('LCOE excludes unmet demand from delivered energy', () => {
+    // totalDemand=10000, unmet=2000 → served=8000
+    // backupCapex: 1000 MW * 500 EUR/kW * 1000 = 500M
+    // LCOE = 500M / (8000 * 25) = 2500 EUR/MWh
+    const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 1000 };
+    const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 2000, 10000);
+    const servedLifetime = (10000 - 2000) * DEFAULT_COST_PARAMS.amortizationYears;
+    expect(cost.lcoe).toBeCloseTo(cost.totalCost / servedLifetime);
+  });
+
+  it('export revenue lowers LCOE', () => {
+    const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 1000 };
+    const noExport = computeTotalCost(params, { ...DEFAULT_COST_PARAMS, exportPricePerMWh: 0 }, 0, 5000, 0, 10000);
+    const withExport = computeTotalCost(params, { ...DEFAULT_COST_PARAMS, exportPricePerMWh: 50 }, 0, 5000, 0, 10000);
+    expect(withExport.lcoe).toBeLessThan(noExport.lcoe);
+  });
+
+  it('curtailment with zero export price does not affect LCOE', () => {
+    const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 1000 };
+    const noCurtail = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 0, 10000);
+    const withCurtail = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 5000, 0, 10000);
+    // exportPricePerMWh defaults to 0, so curtailment earns nothing
+    expect(withCurtail.lcoe).toBe(noCurtail.lcoe);
+  });
+});

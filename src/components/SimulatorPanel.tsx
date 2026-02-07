@@ -138,7 +138,7 @@ export function SimulatorPanel({
     return computeTotalCost(
       params, costParams,
       simResult.stats.totalBackupMWh, simResult.stats.totalCurtailedMWh,
-      simResult.stats.totalUnmetMWh,
+      simResult.stats.totalUnmetMWh, simResult.stats.totalDemandMWh,
     );
   }, [params, costParams, simResult]);
 
@@ -429,6 +429,9 @@ export function SimulatorPanel({
         {systemCost && (
           <div className="sim-system-cost">
             <div className="sim-optimizer-total">System: EUR {formatCost(systemCost.totalCost)}</div>
+            {systemCost.lcoe > 0 && (
+              <div className="sim-optimizer-total">LCOE: {systemCost.lcoe.toFixed(1)} EUR/MWh</div>
+            )}
             <CostBreakdownDisplay breakdown={systemCost} />
           </div>
         )}
@@ -462,6 +465,9 @@ export function SimulatorPanel({
               <div>Battery: {optimizerResult.batteryPowerMW.toLocaleString()} MW / {optimizerResult.batteryCapacityMWh.toLocaleString()} MWh</div>
               <div>Backup: {optimizerResult.backupPowerMW.toLocaleString()} MW</div>
               <div className="sim-optimizer-total">Total: EUR {formatCost(optimizerResult.totalCost)}</div>
+              {optimizerResult.breakdown.lcoe > 0 && (
+                <div className="sim-optimizer-total">LCOE: {optimizerResult.breakdown.lcoe.toFixed(1)} EUR/MWh</div>
+              )}
             </div>
             <CostBreakdownDisplay breakdown={optimizerResult.breakdown} />
             <button className="sim-optimize-btn" onClick={onApplyResult}>

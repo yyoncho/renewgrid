@@ -11,6 +11,7 @@ export function computeTotalCost(
   totalBackupMWh: number,
   totalCurtailedMWh = 0,
   totalUnmetMWh = 0,
+  totalDemandMWh = 0,
 ): CostBreakdown {
   const solarCapex = Math.max(0, params.solarScale - 1) * costParams.installedSolarMW * costParams.solarCostPerKW * 1000;
   const windCapex = Math.max(0, params.windScale - 1) * costParams.installedWindMW * costParams.windCostPerKW * 1000;
@@ -27,6 +28,11 @@ export function computeTotalCost(
   const vollCost = totalUnmetMWh * costParams.vollPerMWh * costParams.amortizationYears;
   // Capacity payment revenue for gas turbine availability (annualized)
   const capacityRevenue = params.backupPowerMW * costParams.capacityPaymentPerKWYear * 1000 * costParams.amortizationYears;
+  const totalCost = solarCapex + windCapex + batteryCapex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue;
+  // LCOE: total lifetime cost / total lifetime energy delivered
+  const demandServedMWh = totalDemandMWh - totalUnmetMWh;
+  const lifetimeServedMWh = demandServedMWh * costParams.amortizationYears;
+  const lcoe = lifetimeServedMWh > 0 ? totalCost / lifetimeServedMWh : 0;
   return {
     solarCapex,
     windCapex,
@@ -36,7 +42,8 @@ export function computeTotalCost(
     exportRevenue,
     vollCost,
     capacityRevenue,
-    totalCost: solarCapex + windCapex + batteryCapex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue,
+    totalCost,
+    lcoe,
   };
 }
 
@@ -125,7 +132,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       backupPowerMW: values.backupPowerMW,
     };
     const result = simulate(data, params, hydroFilling, historicalMinMWh);
-    return computeTotalCost(params, costParams, result.stats.totalBackupMWh, result.stats.totalCurtailedMWh, result.stats.totalUnmetMWh).totalCost;
+    return computeTotalCost(params, costParams, result.stats.totalBackupMWh, result.stats.totalCurtailedMWh, result.stats.totalUnmetMWh, result.stats.totalDemandMWh).totalCost;
   }
 
   const totalStarts = STARTING_POINTS.length;
@@ -172,7 +179,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     finalResult = simulate(data, finalParams, hydroFilling, historicalMinMWh);
   }
 
-  const breakdown = computeTotalCost(finalParams, costParams, finalResult.stats.totalBackupMWh, finalResult.stats.totalCurtailedMWh, finalResult.stats.totalUnmetMWh);
+  const breakdown = computeTotalCost(finalParams, costParams, finalResult.stats.totalBackupMWh, finalResult.stats.totalCurtailedMWh, finalResult.stats.totalUnmetMWh, finalResult.stats.totalDemandMWh);
 
   return {
     windScale: Math.round(finalValues.windScale * 10) / 10,

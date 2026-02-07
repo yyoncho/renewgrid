@@ -76,4 +76,5 @@ export interface CostBreakdown {
   vollCost: number;
   capacityRevenue: number;
   totalCost: number;
+  lcoe: number;             // EUR/MWh levelized cost of energy
 }
