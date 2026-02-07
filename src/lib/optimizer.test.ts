@@ -93,8 +93,21 @@ describe('computeTotalCost', () => {
       backupPowerMW: 0,
     };
     const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 0);
-    expect(cost.batteryStorageCapex).toBe(0);
-    expect(cost.batteryPowerCapex).toBeGreaterThan(0);
+    expect(cost.batteryCapex).toBe(0);
+  });
+
+  it('battery CAPEX charges only for capacity above existing baseline', () => {
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 1,
+      windScale: 1,
+      batteryPowerMW: 1000,
+      batteryCapacityMWh: DEFAULT_COST_PARAMS.existingBatteryMWh + 10000,
+      backupPowerMW: 0,
+    };
+    const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 0);
+    // 10000 MWh * 120 EUR/kWh * 1000 = 1.2B
+    expect(cost.batteryCapex).toBe(10000 * DEFAULT_COST_PARAMS.batteryCostPerKWh * 1000);
   });
 
   it('solar CAPEX only charges for added capacity above 1x', () => {

@@ -96,8 +96,7 @@ function CostBreakdownDisplay({ breakdown }: { breakdown: CostBreakdown }) {
   const items = [
     { label: 'Solar CAPEX', value: breakdown.solarCapex },
     { label: 'Wind CAPEX', value: breakdown.windCapex },
-    { label: 'Battery Power', value: breakdown.batteryPowerCapex },
-    { label: 'Battery Storage', value: breakdown.batteryStorageCapex },
+    { label: 'Battery CAPEX', value: breakdown.batteryCapex },
     { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex },
     { label: 'Backup Fuel', value: breakdown.backupOpex },
     { label: 'Unmet Demand (VOLL)', value: breakdown.vollCost },
@@ -344,15 +343,7 @@ export function SimulatorPanel({
               step={50}
             />
             <NumberInput
-              label="Battery Power"
-              value={costParams.batteryCostPerKW}
-              unit="EUR/kW"
-              onChange={(v) => updateCost({ batteryCostPerKW: v })}
-              min={0}
-              step={10}
-            />
-            <NumberInput
-              label="Battery Storage"
+              label="Battery CAPEX"
               value={costParams.batteryCostPerKWh}
               unit="EUR/kWh"
               onChange={(v) => updateCost({ batteryCostPerKWh: v })}

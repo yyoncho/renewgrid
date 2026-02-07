@@ -14,10 +14,9 @@ export function computeTotalCost(
 ): CostBreakdown {
   const solarCapex = Math.max(0, params.solarScale - 1) * costParams.installedSolarMW * costParams.solarCostPerKW * 1000;
   const windCapex = Math.max(0, params.windScale - 1) * costParams.installedWindMW * costParams.windCostPerKW * 1000;
-  const batteryPowerCapex = params.batteryPowerMW * costParams.batteryCostPerKW * 1000;
   // Only charge CAPEX for battery capacity above the existing baseline
   const newBatteryMWh = Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh);
-  const batteryStorageCapex = newBatteryMWh * costParams.batteryCostPerKWh * 1000;
+  const batteryCapex = newBatteryMWh * costParams.batteryCostPerKWh * 1000;
   // Gas turbine CAPEX
   const backupCapex = params.backupPowerMW * costParams.backupCapexPerKW * 1000;
   // Annualize: compare CAPEX over lifetime with total OPEX over lifetime
@@ -31,14 +30,13 @@ export function computeTotalCost(
   return {
     solarCapex,
     windCapex,
-    batteryPowerCapex,
-    batteryStorageCapex,
+    batteryCapex,
     backupCapex,
     backupOpex,
     exportRevenue,
     vollCost,
     capacityRevenue,
-    totalCost: solarCapex + windCapex + batteryPowerCapex + batteryStorageCapex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue,
+    totalCost: solarCapex + windCapex + batteryCapex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue,
   };
 }
 

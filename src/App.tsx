@@ -47,7 +47,7 @@ const NULLABLE_NUM_KEYS: (keyof SimulatorParams)[] = ['hydroInitialSocPct'];
 const NULLABLE_STR_KEYS: (keyof SimulatorParams)[] = ['simStartDate', 'simEndDate'];
 
 const COST_NUM_KEYS: (keyof CostParams)[] = [
-  'solarCostPerKW', 'windCostPerKW', 'batteryCostPerKW',
+  'solarCostPerKW', 'windCostPerKW',
   'batteryCostPerKWh', 'backupCapexPerKW', 'backupCostPerMWh',
   'amortizationYears', 'existingBatteryMWh', 'exportPricePerMWh',
   'installedSolarMW', 'installedWindMW',
