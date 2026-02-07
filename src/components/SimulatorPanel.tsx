@@ -98,6 +98,7 @@ function CostBreakdownDisplay({ breakdown }: { breakdown: CostBreakdown }) {
     { label: 'Wind CAPEX', value: breakdown.windCapex },
     { label: 'Battery Power', value: breakdown.batteryPowerCapex },
     { label: 'Battery Storage', value: breakdown.batteryStorageCapex },
+    { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex },
     { label: 'Backup Fuel', value: breakdown.backupOpex },
     { label: 'Export Revenue', value: -breakdown.exportRevenue },
   ].filter((i) => i.value !== 0);
@@ -356,6 +357,14 @@ export function SimulatorPanel({
               step={10}
             />
             <NumberInput
+              label="Gas Turbine CAPEX"
+              value={costParams.backupCapexPerKW}
+              unit="EUR/kW"
+              onChange={(v) => updateCost({ backupCapexPerKW: v })}
+              min={0}
+              step={50}
+            />
+            <NumberInput
               label="Backup Fuel"
               value={costParams.backupCostPerMWh}
               unit="EUR/MWh"
@@ -441,6 +450,7 @@ export function SimulatorPanel({
               <div>Wind: {optimizerResult.windScale}x</div>
               <div>Solar: {optimizerResult.solarScale}x</div>
               <div>Battery: {optimizerResult.batteryPowerMW.toLocaleString()} MW / {optimizerResult.batteryCapacityMWh.toLocaleString()} MWh</div>
+              <div>Backup: {optimizerResult.backupPowerMW.toLocaleString()} MW</div>
               <div className="sim-optimizer-total">Total: EUR {formatCost(optimizerResult.totalCost)}</div>
             </div>
             <CostBreakdownDisplay breakdown={optimizerResult.breakdown} />

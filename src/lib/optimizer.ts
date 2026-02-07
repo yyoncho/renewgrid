@@ -17,6 +17,8 @@ export function computeTotalCost(
   // Only charge CAPEX for battery capacity above the existing baseline
   const newBatteryMWh = Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh);
   const batteryStorageCapex = newBatteryMWh * costParams.batteryCostPerKWh * 1000;
+  // Gas turbine CAPEX
+  const backupCapex = params.backupPowerMW * costParams.backupCapexPerKW * 1000;
   // Annualize: compare CAPEX over lifetime with total OPEX over lifetime
   const backupOpex = totalBackupMWh * costParams.backupCostPerMWh * costParams.amortizationYears;
   // Export revenue offsets cost (annualized)
@@ -26,14 +28,15 @@ export function computeTotalCost(
     windCapex,
     batteryPowerCapex,
     batteryStorageCapex,
+    backupCapex,
     backupOpex,
     exportRevenue,
-    totalCost: solarCapex + windCapex + batteryPowerCapex + batteryStorageCapex + backupOpex - exportRevenue,
+    totalCost: solarCapex + windCapex + batteryPowerCapex + batteryStorageCapex + backupCapex + backupOpex - exportRevenue,
   };
 }
 
-type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
-const OPT_VARS: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
+type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh' | 'backupPowerMW';
+const OPT_VARS: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh', 'backupPowerMW'];
 const MAX_ROUNDS = 3;
 const GSS_TOLERANCE = 0.02;
 
@@ -52,6 +55,7 @@ export interface OptimizeResult {
   solarScale: number;
   batteryPowerMW: number;
   batteryCapacityMWh: number;
+  backupPowerMW: number;
   totalCost: number;
   breakdown: CostBreakdown;
 }
@@ -59,11 +63,11 @@ export interface OptimizeResult {
 // Multi-start coordinate descent: run from several starting points to avoid
 // local minima caused by strong coupling between variables
 const STARTING_POINTS: Record<OptVar, number>[] = [
-  { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
-  { windScale: 5, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
-  { windScale: 15, solarScale: 5, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
-  { windScale: 5, solarScale: 15, batteryPowerMW: 5000, batteryCapacityMWh: 30000 },
-  { windScale: 10, solarScale: 10, batteryPowerMW: 20000, batteryCapacityMWh: 100000 },
+  { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0, backupPowerMW: 5000 },
+  { windScale: 5, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 50000, backupPowerMW: 2000 },
+  { windScale: 15, solarScale: 5, batteryPowerMW: 10000, batteryCapacityMWh: 50000, backupPowerMW: 1000 },
+  { windScale: 5, solarScale: 15, batteryPowerMW: 5000, batteryCapacityMWh: 30000, backupPowerMW: 3000 },
+  { windScale: 10, solarScale: 10, batteryPowerMW: 20000, batteryCapacityMWh: 100000, backupPowerMW: 500 },
 ];
 
 function coordinateDescent(
@@ -113,7 +117,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       solarScale: values.solarScale,
       batteryPowerMW: values.batteryPowerMW,
       batteryCapacityMWh: values.batteryCapacityMWh,
-      backupPowerMW: 99999,
+      backupPowerMW: values.backupPowerMW,
     };
     const result = simulate(data, params, hydroFilling, historicalMinMWh);
     return computeTotalCost(params, costParams, result.stats.totalBackupMWh, result.stats.totalCurtailedMWh).totalCost;
@@ -130,6 +134,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       solarScale: Math.max(bounds.solarScale[0], Math.min(bounds.solarScale[1], start.solarScale)),
       batteryPowerMW: Math.max(bounds.batteryPowerMW[0], Math.min(bounds.batteryPowerMW[1], start.batteryPowerMW)),
       batteryCapacityMWh: Math.max(bounds.batteryCapacityMWh[0], Math.min(bounds.batteryCapacityMWh[1], start.batteryCapacityMWh)),
+      backupPowerMW: Math.max(bounds.backupPowerMW[0], Math.min(bounds.backupPowerMW[1], start.backupPowerMW)),
     };
 
     const result = coordinateDescent(clamped, bounds, evaluate);
@@ -149,7 +154,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     solarScale: finalValues.solarScale,
     batteryPowerMW: finalValues.batteryPowerMW,
     batteryCapacityMWh: finalValues.batteryCapacityMWh,
-    backupPowerMW: 99999,
+    backupPowerMW: finalValues.backupPowerMW,
   };
   const finalResult = simulate(data, finalParams, hydroFilling, historicalMinMWh);
   const breakdown = computeTotalCost(finalParams, costParams, finalResult.stats.totalBackupMWh, finalResult.stats.totalCurtailedMWh);
@@ -159,6 +164,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     solarScale: Math.round(finalValues.solarScale * 10) / 10,
     batteryPowerMW: Math.round(finalValues.batteryPowerMW),
     batteryCapacityMWh: Math.round(finalValues.batteryCapacityMWh),
+    backupPowerMW: Math.round(finalValues.backupPowerMW),
     totalCost: breakdown.totalCost,
     breakdown,
   };

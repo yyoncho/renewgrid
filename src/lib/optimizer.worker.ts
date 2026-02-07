@@ -25,6 +25,7 @@ self.onmessage = (e: MessageEvent<OptimizerRequest>) => {
       solarScale: result.solarScale,
       batteryPowerMW: result.batteryPowerMW,
       batteryCapacityMWh: result.batteryCapacityMWh,
+      backupPowerMW: result.backupPowerMW,
       totalCost: result.totalCost,
       breakdown: result.breakdown,
     };

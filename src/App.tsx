@@ -48,8 +48,8 @@ const NULLABLE_STR_KEYS: (keyof SimulatorParams)[] = ['simStartDate', 'simEndDat
 
 const COST_NUM_KEYS: (keyof CostParams)[] = [
   'solarCostPerKW', 'windCostPerKW', 'batteryCostPerKW',
-  'batteryCostPerKWh', 'backupCostPerMWh', 'amortizationYears',
-  'existingBatteryMWh', 'exportPricePerMWh',
+  'batteryCostPerKWh', 'backupCapexPerKW', 'backupCostPerMWh',
+  'amortizationYears', 'existingBatteryMWh', 'exportPricePerMWh',
   'installedSolarMW', 'installedWindMW',
 ];
 
@@ -238,7 +238,7 @@ export function App() {
       solarScale: optimizer.result!.solarScale,
       batteryPowerMW: optimizer.result!.batteryPowerMW,
       batteryCapacityMWh: optimizer.result!.batteryCapacityMWh,
-      backupPowerMW: 99999,
+      backupPowerMW: optimizer.result!.backupPowerMW,
     }));
   }, [optimizer.result]);
 

@@ -14,6 +14,7 @@ export interface OptimizerResult {
   solarScale: number;
   batteryPowerMW: number;
   batteryCapacityMWh: number;
+  backupPowerMW: number;
   totalCost: number;
   breakdown: CostBreakdown;
 }
@@ -69,6 +70,7 @@ export function useOptimizer() {
             solarScale: msg.solarScale,
             batteryPowerMW: msg.batteryPowerMW,
             batteryCapacityMWh: msg.batteryCapacityMWh,
+            backupPowerMW: msg.backupPowerMW,
             totalCost: msg.totalCost,
             breakdown: msg.breakdown,
           });
