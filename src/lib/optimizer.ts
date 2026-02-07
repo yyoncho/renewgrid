@@ -47,8 +47,10 @@ export function computeTotalCost(
   };
 }
 
-type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh' | 'backupPowerMW';
-const OPT_VARS: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh', 'backupPowerMW'];
+// Optimizer searches over renewables + battery; backup is derived as the
+// minimum gas capacity needed for zero unmet demand given those choices.
+type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
+const OPT_VARS: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
 const MAX_ROUNDS = 3;
 const GSS_TOLERANCE = 0.02;
 
@@ -75,11 +77,11 @@ export interface OptimizeResult {
 // Multi-start coordinate descent: run from several starting points to avoid
 // local minima caused by strong coupling between variables
 const STARTING_POINTS: Record<OptVar, number>[] = [
-  { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0, backupPowerMW: 5000 },
-  { windScale: 5, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 50000, backupPowerMW: 2000 },
-  { windScale: 15, solarScale: 5, batteryPowerMW: 10000, batteryCapacityMWh: 50000, backupPowerMW: 1000 },
-  { windScale: 5, solarScale: 15, batteryPowerMW: 5000, batteryCapacityMWh: 30000, backupPowerMW: 3000 },
-  { windScale: 10, solarScale: 10, batteryPowerMW: 20000, batteryCapacityMWh: 100000, backupPowerMW: 500 },
+  { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
+  { windScale: 5, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
+  { windScale: 15, solarScale: 5, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
+  { windScale: 5, solarScale: 15, batteryPowerMW: 5000, batteryCapacityMWh: 30000 },
+  { windScale: 10, solarScale: 10, batteryPowerMW: 20000, batteryCapacityMWh: 100000 },
 ];
 
 function coordinateDescent(
@@ -119,20 +121,48 @@ function coordinateDescent(
   return { values: current, cost: evaluate(current) };
 }
 
+/** Simulate with large backup to find the minimum backup MW needed for zero
+ *  unmet demand, then cap to the user's upper bound. */
+function deriveBackupAndCost(
+  values: Record<OptVar, number>,
+  baseSimParams: SimulatorParams,
+  costParams: CostParams,
+  backupCap: number,
+  data: HourlyRecord[],
+  hydroFilling: HydroFillingRecord[] | undefined,
+  historicalMinMWh: number,
+): { backupPowerMW: number; cost: number; breakdown: CostBreakdown; stats: ReturnType<typeof simulate>['stats'] } {
+  // Simulate with effectively unlimited backup to find the actual peak gap
+  const probeParams: SimulatorParams = {
+    ...baseSimParams,
+    windScale: values.windScale,
+    solarScale: values.solarScale,
+    batteryPowerMW: values.batteryPowerMW,
+    batteryCapacityMWh: values.batteryCapacityMWh,
+    backupPowerMW: 1e9,
+  };
+  const probeResult = simulate(data, probeParams, hydroFilling, historicalMinMWh);
+  // Minimum backup needed = peak hourly backup dispatch, capped to user bound
+  const derivedBackup = Math.min(Math.ceil(probeResult.stats.maxBackupGenMW), backupCap);
+  const finalParams: SimulatorParams = { ...probeParams, backupPowerMW: derivedBackup };
+  // If capped, re-simulate to get accurate unmet demand stats
+  const finalResult = derivedBackup < probeResult.stats.maxBackupGenMW
+    ? simulate(data, finalParams, hydroFilling, historicalMinMWh)
+    : probeResult;
+  const breakdown = computeTotalCost(
+    finalParams, costParams,
+    finalResult.stats.totalBackupMWh, finalResult.stats.totalCurtailedMWh,
+    finalResult.stats.totalUnmetMWh, finalResult.stats.totalDemandMWh,
+  );
+  return { backupPowerMW: derivedBackup, cost: breakdown.totalCost, breakdown, stats: finalResult.stats };
+}
+
 export function optimize(config: OptimizeConfig): OptimizeResult {
   const { costParams, bounds, baseSimParams, data, hydroFilling, historicalMinMWh, onProgress } = config;
+  const backupCap = bounds.backupPowerMW[1];
 
   function evaluate(values: Record<OptVar, number>): number {
-    const params: SimulatorParams = {
-      ...baseSimParams,
-      windScale: values.windScale,
-      solarScale: values.solarScale,
-      batteryPowerMW: values.batteryPowerMW,
-      batteryCapacityMWh: values.batteryCapacityMWh,
-      backupPowerMW: values.backupPowerMW,
-    };
-    const result = simulate(data, params, hydroFilling, historicalMinMWh);
-    return computeTotalCost(params, costParams, result.stats.totalBackupMWh, result.stats.totalCurtailedMWh, result.stats.totalUnmetMWh, result.stats.totalDemandMWh).totalCost;
+    return deriveBackupAndCost(values, baseSimParams, costParams, backupCap, data, hydroFilling, historicalMinMWh).cost;
   }
 
   const totalStarts = STARTING_POINTS.length;
@@ -146,7 +176,6 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       solarScale: Math.max(bounds.solarScale[0], Math.min(bounds.solarScale[1], start.solarScale)),
       batteryPowerMW: Math.max(bounds.batteryPowerMW[0], Math.min(bounds.batteryPowerMW[1], start.batteryPowerMW)),
       batteryCapacityMWh: Math.max(bounds.batteryCapacityMWh[0], Math.min(bounds.batteryCapacityMWh[1], start.batteryCapacityMWh)),
-      backupPowerMW: Math.max(bounds.backupPowerMW[0], Math.min(bounds.backupPowerMW[1], start.backupPowerMW)),
     };
 
     const result = coordinateDescent(clamped, bounds, evaluate);
@@ -158,36 +187,16 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     onProgress?.(i + 1, totalStarts, bestResult.cost);
   }
 
-  // Final evaluation: bump backup to eliminate any residual unmet demand
   const finalValues = bestResult!.values;
-  let finalParams: SimulatorParams = {
-    ...baseSimParams,
-    windScale: finalValues.windScale,
-    solarScale: finalValues.solarScale,
-    batteryPowerMW: finalValues.batteryPowerMW,
-    batteryCapacityMWh: finalValues.batteryCapacityMWh,
-    backupPowerMW: finalValues.backupPowerMW,
-  };
-  let finalResult = simulate(data, finalParams, hydroFilling, historicalMinMWh);
-
-  // If there's any unmet demand, increase backup power to cover the peak gap
-  if (finalResult.stats.maxUnmetMW > 0) {
-    finalParams = {
-      ...finalParams,
-      backupPowerMW: finalParams.backupPowerMW + Math.ceil(finalResult.stats.maxUnmetMW),
-    };
-    finalResult = simulate(data, finalParams, hydroFilling, historicalMinMWh);
-  }
-
-  const breakdown = computeTotalCost(finalParams, costParams, finalResult.stats.totalBackupMWh, finalResult.stats.totalCurtailedMWh, finalResult.stats.totalUnmetMWh, finalResult.stats.totalDemandMWh);
+  const final = deriveBackupAndCost(finalValues, baseSimParams, costParams, backupCap, data, hydroFilling, historicalMinMWh);
 
   return {
     windScale: Math.round(finalValues.windScale * 10) / 10,
     solarScale: Math.round(finalValues.solarScale * 10) / 10,
     batteryPowerMW: Math.round(finalValues.batteryPowerMW),
     batteryCapacityMWh: Math.round(finalValues.batteryCapacityMWh),
-    backupPowerMW: Math.round(finalParams.backupPowerMW),
-    totalCost: breakdown.totalCost,
-    breakdown,
+    backupPowerMW: final.backupPowerMW,
+    totalCost: final.breakdown.totalCost,
+    breakdown: final.breakdown,
   };
 }
