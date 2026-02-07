@@ -8,14 +8,16 @@ export interface CostParams {
   batteryCostPerKW: number;   // EUR/kW CAPEX for battery inverter
   batteryCostPerKWh: number;  // EUR/kWh CAPEX for battery storage
   backupCostPerMWh: number;   // EUR/MWh OPEX for backup fuel
+  amortizationYears: number;  // Years to amortize CAPEX against annual OPEX
 }
 
 export const DEFAULT_COST_PARAMS: CostParams = {
-  solarCostPerKW: 800,
-  windCostPerKW: 1200,
+  solarCostPerKW: 400,
+  windCostPerKW: 1000,
   batteryCostPerKW: 200,
-  batteryCostPerKWh: 150,
+  batteryCostPerKWh: 120,
   backupCostPerMWh: 120,
+  amortizationYears: 25,
 };
 
 /** Search bounds for each optimized variable */

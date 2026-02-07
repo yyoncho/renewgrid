@@ -16,7 +16,8 @@ export function computeTotalCost(
   const windCapex = Math.max(0, params.windScale - 1) * baseWindMW * costParams.windCostPerKW * 1000;
   const batteryPowerCapex = params.batteryPowerMW * costParams.batteryCostPerKW * 1000;
   const batteryStorageCapex = params.batteryCapacityMWh * costParams.batteryCostPerKWh * 1000;
-  const backupOpex = totalBackupMWh * costParams.backupCostPerMWh;
+  // Annualize: compare CAPEX over lifetime with total OPEX over lifetime
+  const backupOpex = totalBackupMWh * costParams.backupCostPerMWh * costParams.amortizationYears;
   return {
     solarCapex,
     windCapex,
@@ -53,36 +54,25 @@ export interface OptimizeResult {
   breakdown: CostBreakdown;
 }
 
-export function optimize(config: OptimizeConfig): OptimizeResult {
-  const { costParams, bounds, baseSimParams, data, hydroFilling, historicalMinMWh, baseSolarMW, baseWindMW, onProgress } = config;
+// Multi-start coordinate descent: run from several starting points to avoid
+// local minima caused by strong coupling between variables
+const STARTING_POINTS: Record<OptVar, number>[] = [
+  { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
+  { windScale: 5, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
+  { windScale: 15, solarScale: 5, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
+  { windScale: 5, solarScale: 15, batteryPowerMW: 5000, batteryCapacityMWh: 30000 },
+  { windScale: 10, solarScale: 10, batteryPowerMW: 20000, batteryCapacityMWh: 100000 },
+];
 
-  const current: Record<OptVar, number> = {
-    windScale: (bounds.windScale[0] + bounds.windScale[1]) / 2,
-    solarScale: (bounds.solarScale[0] + bounds.solarScale[1]) / 2,
-    batteryPowerMW: (bounds.batteryPowerMW[0] + bounds.batteryPowerMW[1]) / 2,
-    batteryCapacityMWh: (bounds.batteryCapacityMWh[0] + bounds.batteryCapacityMWh[1]) / 2,
-  };
-
-  function evaluate(values: Record<OptVar, number>): number {
-    const params: SimulatorParams = {
-      ...baseSimParams,
-      windScale: values.windScale,
-      solarScale: values.solarScale,
-      batteryPowerMW: values.batteryPowerMW,
-      batteryCapacityMWh: values.batteryCapacityMWh,
-      backupPowerMW: 99999,
-    };
-    const result = simulate(data, params, hydroFilling, historicalMinMWh);
-    return computeTotalCost(params, costParams, baseSolarMW, baseWindMW, result.stats.totalBackupMWh).totalCost;
-  }
-
-  const totalIterations = MAX_ROUNDS * OPT_VARS.length;
-  let iteration = 0;
-  let bestCost = evaluate(current);
+function coordinateDescent(
+  start: Record<OptVar, number>,
+  bounds: OptimizationBounds,
+  evaluate: (values: Record<OptVar, number>) => number,
+): { values: Record<OptVar, number>; cost: number } {
+  const current = { ...start };
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     for (const varName of OPT_VARS) {
-      iteration++;
       let a = bounds[varName][0];
       let b = bounds[varName][1];
       const absTol = (b - a) * GSS_TOLERANCE;
@@ -105,25 +95,68 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       }
 
       current[varName] = (a + b) / 2;
-      bestCost = evaluate(current);
-      onProgress?.(iteration, totalIterations, bestCost);
     }
   }
 
+  return { values: current, cost: evaluate(current) };
+}
+
+export function optimize(config: OptimizeConfig): OptimizeResult {
+  const { costParams, bounds, baseSimParams, data, hydroFilling, historicalMinMWh, baseSolarMW, baseWindMW, onProgress } = config;
+
+  function evaluate(values: Record<OptVar, number>): number {
+    const params: SimulatorParams = {
+      ...baseSimParams,
+      windScale: values.windScale,
+      solarScale: values.solarScale,
+      batteryPowerMW: values.batteryPowerMW,
+      batteryCapacityMWh: values.batteryCapacityMWh,
+      backupPowerMW: 99999,
+    };
+    const result = simulate(data, params, hydroFilling, historicalMinMWh);
+    return computeTotalCost(params, costParams, baseSolarMW, baseWindMW, result.stats.totalBackupMWh).totalCost;
+  }
+
+  const totalStarts = STARTING_POINTS.length;
+  let bestResult: { values: Record<OptVar, number>; cost: number } | null = null;
+
+  for (let i = 0; i < totalStarts; i++) {
+    const start = STARTING_POINTS[i]!;
+    // Clamp starting point to bounds
+    const clamped: Record<OptVar, number> = {
+      windScale: Math.max(bounds.windScale[0], Math.min(bounds.windScale[1], start.windScale)),
+      solarScale: Math.max(bounds.solarScale[0], Math.min(bounds.solarScale[1], start.solarScale)),
+      batteryPowerMW: Math.max(bounds.batteryPowerMW[0], Math.min(bounds.batteryPowerMW[1], start.batteryPowerMW)),
+      batteryCapacityMWh: Math.max(bounds.batteryCapacityMWh[0], Math.min(bounds.batteryCapacityMWh[1], start.batteryCapacityMWh)),
+    };
+
+    const result = coordinateDescent(clamped, bounds, evaluate);
+
+    if (!bestResult || result.cost < bestResult.cost) {
+      bestResult = result;
+    }
+
+    onProgress?.(i + 1, totalStarts, bestResult.cost);
+  }
+
   // Final evaluation with breakdown
+  const finalValues = bestResult!.values;
   const finalParams: SimulatorParams = {
     ...baseSimParams,
-    ...current,
+    windScale: finalValues.windScale,
+    solarScale: finalValues.solarScale,
+    batteryPowerMW: finalValues.batteryPowerMW,
+    batteryCapacityMWh: finalValues.batteryCapacityMWh,
     backupPowerMW: 99999,
   };
   const finalResult = simulate(data, finalParams, hydroFilling, historicalMinMWh);
   const breakdown = computeTotalCost(finalParams, costParams, baseSolarMW, baseWindMW, finalResult.stats.totalBackupMWh);
 
   return {
-    windScale: Math.round(current.windScale * 10) / 10,
-    solarScale: Math.round(current.solarScale * 10) / 10,
-    batteryPowerMW: Math.round(current.batteryPowerMW),
-    batteryCapacityMWh: Math.round(current.batteryCapacityMWh),
+    windScale: Math.round(finalValues.windScale * 10) / 10,
+    solarScale: Math.round(finalValues.solarScale * 10) / 10,
+    batteryPowerMW: Math.round(finalValues.batteryPowerMW),
+    batteryCapacityMWh: Math.round(finalValues.batteryCapacityMWh),
     totalCost: breakdown.totalCost,
     breakdown,
   };

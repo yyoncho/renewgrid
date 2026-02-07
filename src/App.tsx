@@ -48,7 +48,7 @@ const NULLABLE_STR_KEYS: (keyof SimulatorParams)[] = ['simStartDate', 'simEndDat
 
 const COST_NUM_KEYS: (keyof CostParams)[] = [
   'solarCostPerKW', 'windCostPerKW', 'batteryCostPerKW',
-  'batteryCostPerKWh', 'backupCostPerMWh',
+  'batteryCostPerKWh', 'backupCostPerMWh', 'amortizationYears',
 ];
 
 function stateToHash(state: AppState): string {

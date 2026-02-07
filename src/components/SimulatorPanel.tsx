@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import type { SimulatorParams } from '../types/simulator';
 import type { CostParams, CostBreakdown } from '../types/optimizer';
 import type { HydroStats } from '../types';
@@ -124,6 +124,8 @@ export function SimulatorPanel({
   onOptimize, onApplyResult, onCancelOptimize,
   optimizerStatus, optimizerProgress, optimizerResult, optimizerError,
 }: PanelProps) {
+  const [costOpen, setCostOpen] = useState(false);
+
   const update = useCallback(
     (patch: Partial<SimulatorParams>) => {
       onChange({ ...params, ...patch });
@@ -292,51 +294,73 @@ export function SimulatorPanel({
       </section>
 
       <section className="sim-section">
-        <h3>Cost Optimizer</h3>
+        <div className="sim-section-header">
+          <h3>Cost Optimizer</h3>
+          <button
+            className="sim-gear-btn"
+            onClick={() => setCostOpen(!costOpen)}
+            title="Cost assumptions"
+          >
+            {costOpen ? '\u2715' : '\u2699'}
+          </button>
+        </div>
         <p className="sim-hint">
           Find cheapest mix of renewables + battery. Backup fills any gap at fuel cost.
         </p>
 
-        <NumberInput
-          label="Solar CAPEX"
-          value={costParams.solarCostPerKW}
-          unit="EUR/kW"
-          onChange={(v) => updateCost({ solarCostPerKW: v })}
-          min={0}
-          step={50}
-        />
-        <NumberInput
-          label="Wind CAPEX"
-          value={costParams.windCostPerKW}
-          unit="EUR/kW"
-          onChange={(v) => updateCost({ windCostPerKW: v })}
-          min={0}
-          step={50}
-        />
-        <NumberInput
-          label="Battery Power"
-          value={costParams.batteryCostPerKW}
-          unit="EUR/kW"
-          onChange={(v) => updateCost({ batteryCostPerKW: v })}
-          min={0}
-          step={10}
-        />
-        <NumberInput
-          label="Battery Storage"
-          value={costParams.batteryCostPerKWh}
-          unit="EUR/kWh"
-          onChange={(v) => updateCost({ batteryCostPerKWh: v })}
-          min={0}
-          step={10}
-        />
-        <NumberInput
-          label="Backup Fuel"
-          value={costParams.backupCostPerMWh}
-          unit="EUR/MWh"
-          onChange={(v) => updateCost({ backupCostPerMWh: v })}
-          min={0}
-          step={10}
-        />
+        {costOpen && (
+          <div className="sim-cost-settings">
+            <NumberInput
+              label="Solar CAPEX"
+              value={costParams.solarCostPerKW}
+              unit="EUR/kW"
+              onChange={(v) => updateCost({ solarCostPerKW: v })}
+              min={0}
+              step={50}
+            />
+            <NumberInput
+              label="Wind CAPEX"
+              value={costParams.windCostPerKW}
+              unit="EUR/kW"
+              onChange={(v) => updateCost({ windCostPerKW: v })}
+              min={0}
+              step={50}
+            />
+            <NumberInput
+              label="Battery Power"
+              value={costParams.batteryCostPerKW}
+              unit="EUR/kW"
+              onChange={(v) => updateCost({ batteryCostPerKW: v })}
+              min={0}
+              step={10}
+            />
+            <NumberInput
+              label="Battery Storage"
+              value={costParams.batteryCostPerKWh}
+              unit="EUR/kWh"
+              onChange={(v) => updateCost({ batteryCostPerKWh: v })}
+              min={0}
+              step={10}
+            />
+            <NumberInput
+              label="Backup Fuel"
+              value={costParams.backupCostPerMWh}
+              unit="EUR/MWh"
+              onChange={(v) => updateCost({ backupCostPerMWh: v })}
+              min={0}
+              step={10}
+            />
+            <NumberInput
+              label="Amortization"
+              value={costParams.amortizationYears}
+              unit="years"
+              onChange={(v) => updateCost({ amortizationYears: v })}
+              min={1}
+              max={50}
+              step={1}
+            />
+          </div>
+        )}
 
         {optimizerStatus === 'running' ? (
           <div className="sim-optimizer-progress">
