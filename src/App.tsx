@@ -49,6 +49,7 @@ const NULLABLE_STR_KEYS: (keyof SimulatorParams)[] = ['simStartDate', 'simEndDat
 const COST_NUM_KEYS: (keyof CostParams)[] = [
   'solarCostPerKW', 'windCostPerKW', 'batteryCostPerKW',
   'batteryCostPerKWh', 'backupCostPerMWh', 'amortizationYears',
+  'existingBatteryMWh', 'exportPricePerMWh',
 ];
 
 function stateToHash(state: AppState): string {
@@ -312,6 +313,9 @@ export function App() {
             optimizerProgress={optimizer.progress}
             optimizerResult={optimizer.result}
             optimizerError={optimizer.error}
+            baseSolarMW={baseMW.baseSolarMW}
+            baseWindMW={baseMW.baseWindMW}
+            simResult={simResult}
           />
         )}
       </div>

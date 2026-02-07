@@ -425,6 +425,13 @@ header h1 {
   border-radius: 4px;
 }
 
+.sim-system-cost {
+  margin-bottom: 8px;
+  padding: 8px;
+  background: #f0f4ff;
+  border-radius: 4px;
+}
+
 /* Optimizer */
 .sim-optimize-btn {
   width: 100%;

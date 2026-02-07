@@ -3,12 +3,14 @@ import type { HourlyRecord, HydroFillingRecord } from './index';
 
 /** User-provided cost assumptions */
 export interface CostParams {
-  solarCostPerKW: number;     // EUR/kW CAPEX for added solar
-  windCostPerKW: number;      // EUR/kW CAPEX for added wind
-  batteryCostPerKW: number;   // EUR/kW CAPEX for battery inverter
-  batteryCostPerKWh: number;  // EUR/kWh CAPEX for battery storage
-  backupCostPerMWh: number;   // EUR/MWh OPEX for backup fuel
-  amortizationYears: number;  // Years to amortize CAPEX against annual OPEX
+  solarCostPerKW: number;       // EUR/kW CAPEX for added solar
+  windCostPerKW: number;        // EUR/kW CAPEX for added wind
+  batteryCostPerKW: number;     // EUR/kW CAPEX for battery inverter
+  batteryCostPerKWh: number;    // EUR/kWh CAPEX for battery storage
+  backupCostPerMWh: number;     // EUR/MWh OPEX for backup fuel
+  amortizationYears: number;    // Years to amortize CAPEX against annual OPEX
+  existingBatteryMWh: number;   // Already-built battery capacity (no CAPEX)
+  exportPricePerMWh: number;    // EUR/MWh revenue for curtailed/exported energy
 }
 
 export const DEFAULT_COST_PARAMS: CostParams = {
@@ -18,6 +20,8 @@ export const DEFAULT_COST_PARAMS: CostParams = {
   batteryCostPerKWh: 120,
   backupCostPerMWh: 120,
   amortizationYears: 25,
+  existingBatteryMWh: 15000,
+  exportPricePerMWh: 0,
 };
 
 /** Search bounds for each optimized variable */
@@ -60,5 +64,6 @@ export interface CostBreakdown {
   batteryPowerCapex: number;
   batteryStorageCapex: number;
   backupOpex: number;
+  exportRevenue: number;
   totalCost: number;
 }

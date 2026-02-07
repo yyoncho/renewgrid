@@ -1,8 +1,10 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import type { SimulatorParams } from '../types/simulator';
 import type { CostParams, CostBreakdown } from '../types/optimizer';
 import type { HydroStats } from '../types';
 import type { OptimizerProgress, OptimizerResult, OptimizerStatus } from '../hooks/useOptimizer';
+import type { SimStats } from '../lib/simulate';
+import { computeTotalCost } from '../lib/optimizer';
 
 interface ToggleProps {
   open: boolean;
@@ -25,6 +27,9 @@ interface PanelProps {
   optimizerProgress: OptimizerProgress | null;
   optimizerResult: OptimizerResult | null;
   optimizerError: string | null;
+  baseSolarMW: number;
+  baseWindMW: number;
+  simResult: { stats: SimStats } | null;
 }
 
 function NumberInput({
@@ -96,14 +101,15 @@ function CostBreakdownDisplay({ breakdown }: { breakdown: CostBreakdown }) {
     { label: 'Battery Power', value: breakdown.batteryPowerCapex },
     { label: 'Battery Storage', value: breakdown.batteryStorageCapex },
     { label: 'Backup Fuel', value: breakdown.backupOpex },
-  ].filter((i) => i.value > 0);
+    { label: 'Export Revenue', value: -breakdown.exportRevenue },
+  ].filter((i) => i.value !== 0);
 
   return (
     <div className="sim-cost-breakdown">
       {items.map((item) => (
         <div key={item.label} className="sim-cost-row">
           <span>{item.label}</span>
-          <span>EUR {formatCost(item.value)}</span>
+          <span>{item.value < 0 ? '-' : ''}EUR {formatCost(Math.abs(item.value))}</span>
         </div>
       ))}
     </div>
@@ -123,8 +129,17 @@ export function SimulatorPanel({
   costParams, onCostParamsChange,
   onOptimize, onApplyResult, onCancelOptimize,
   optimizerStatus, optimizerProgress, optimizerResult, optimizerError,
+  baseSolarMW, baseWindMW, simResult,
 }: PanelProps) {
   const [costOpen, setCostOpen] = useState(false);
+
+  const systemCost = useMemo(() => {
+    if (!simResult) return null;
+    return computeTotalCost(
+      params, costParams, baseSolarMW, baseWindMW,
+      simResult.stats.totalBackupMWh, simResult.stats.totalCurtailedMWh,
+    );
+  }, [params, costParams, baseSolarMW, baseWindMW, simResult]);
 
   const update = useCallback(
     (patch: Partial<SimulatorParams>) => {
@@ -359,6 +374,29 @@ export function SimulatorPanel({
               max={50}
               step={1}
             />
+            <NumberInput
+              label="Existing Battery"
+              value={costParams.existingBatteryMWh}
+              unit="MWh"
+              onChange={(v) => updateCost({ existingBatteryMWh: v })}
+              min={0}
+              step={1000}
+            />
+            <NumberInput
+              label="Export Price"
+              value={costParams.exportPricePerMWh}
+              unit="EUR/MWh"
+              onChange={(v) => updateCost({ exportPricePerMWh: v })}
+              min={0}
+              step={5}
+            />
+          </div>
+        )}
+
+        {systemCost && (
+          <div className="sim-system-cost">
+            <div className="sim-optimizer-total">System: EUR {formatCost(systemCost.totalCost)}</div>
+            <CostBreakdownDisplay breakdown={systemCost} />
           </div>
         )}
 
