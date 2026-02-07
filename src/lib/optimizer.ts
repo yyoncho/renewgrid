@@ -153,9 +153,9 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     onProgress?.(i + 1, totalStarts, bestResult.cost);
   }
 
-  // Final evaluation with breakdown
+  // Final evaluation: bump backup to eliminate any residual unmet demand
   const finalValues = bestResult!.values;
-  const finalParams: SimulatorParams = {
+  let finalParams: SimulatorParams = {
     ...baseSimParams,
     windScale: finalValues.windScale,
     solarScale: finalValues.solarScale,
@@ -163,7 +163,17 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     batteryCapacityMWh: finalValues.batteryCapacityMWh,
     backupPowerMW: finalValues.backupPowerMW,
   };
-  const finalResult = simulate(data, finalParams, hydroFilling, historicalMinMWh);
+  let finalResult = simulate(data, finalParams, hydroFilling, historicalMinMWh);
+
+  // If there's any unmet demand, increase backup power to cover the peak gap
+  if (finalResult.stats.maxUnmetMW > 0) {
+    finalParams = {
+      ...finalParams,
+      backupPowerMW: finalParams.backupPowerMW + Math.ceil(finalResult.stats.maxUnmetMW),
+    };
+    finalResult = simulate(data, finalParams, hydroFilling, historicalMinMWh);
+  }
+
   const breakdown = computeTotalCost(finalParams, costParams, finalResult.stats.totalBackupMWh, finalResult.stats.totalCurtailedMWh, finalResult.stats.totalUnmetMWh);
 
   return {
@@ -171,7 +181,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     solarScale: Math.round(finalValues.solarScale * 10) / 10,
     batteryPowerMW: Math.round(finalValues.batteryPowerMW),
     batteryCapacityMWh: Math.round(finalValues.batteryCapacityMWh),
-    backupPowerMW: Math.round(finalValues.backupPowerMW),
+    backupPowerMW: Math.round(finalParams.backupPowerMW),
     totalCost: breakdown.totalCost,
     breakdown,
   };
