@@ -14,6 +14,8 @@ export interface CostParams {
   exportPricePerMWh: number;    // EUR/MWh revenue for curtailed/exported energy
   installedSolarMW: number;     // Actual installed solar capacity (for cost calc)
   installedWindMW: number;      // Actual installed wind capacity (for cost calc)
+  vollPerMWh: number;           // EUR/MWh penalty for unmet demand (Value of Lost Load)
+  capacityPaymentPerKWYear: number; // EUR/kW/year revenue for gas capacity availability
 }
 
 export const DEFAULT_COST_PARAMS: CostParams = {
@@ -28,6 +30,8 @@ export const DEFAULT_COST_PARAMS: CostParams = {
   exportPricePerMWh: 0,
   installedSolarMW: 5000,
   installedWindMW: 700,
+  vollPerMWh: 10000,
+  capacityPaymentPerKWYear: 0,
 };
 
 /** Search bounds for each optimized variable */
@@ -72,5 +76,7 @@ export interface CostBreakdown {
   backupCapex: number;
   backupOpex: number;
   exportRevenue: number;
+  vollCost: number;
+  capacityRevenue: number;
   totalCost: number;
 }

@@ -100,7 +100,9 @@ function CostBreakdownDisplay({ breakdown }: { breakdown: CostBreakdown }) {
     { label: 'Battery Storage', value: breakdown.batteryStorageCapex },
     { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex },
     { label: 'Backup Fuel', value: breakdown.backupOpex },
+    { label: 'Unmet Demand (VOLL)', value: breakdown.vollCost },
     { label: 'Export Revenue', value: -breakdown.exportRevenue },
+    { label: 'Capacity Payments', value: -breakdown.capacityRevenue },
   ].filter((i) => i.value !== 0);
 
   return (
@@ -137,6 +139,7 @@ export function SimulatorPanel({
     return computeTotalCost(
       params, costParams,
       simResult.stats.totalBackupMWh, simResult.stats.totalCurtailedMWh,
+      simResult.stats.totalUnmetMWh,
     );
   }, [params, costParams, simResult]);
 
@@ -394,6 +397,22 @@ export function SimulatorPanel({
               value={costParams.exportPricePerMWh}
               unit="EUR/MWh"
               onChange={(v) => updateCost({ exportPricePerMWh: v })}
+              min={0}
+              step={5}
+            />
+            <NumberInput
+              label="VOLL Penalty"
+              value={costParams.vollPerMWh}
+              unit="EUR/MWh"
+              onChange={(v) => updateCost({ vollPerMWh: v })}
+              min={0}
+              step={1000}
+            />
+            <NumberInput
+              label="Capacity Payment"
+              value={costParams.capacityPaymentPerKWYear}
+              unit="EUR/kW/yr"
+              onChange={(v) => updateCost({ capacityPaymentPerKWYear: v })}
               min={0}
               step={5}
             />
