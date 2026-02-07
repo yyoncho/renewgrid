@@ -34,7 +34,7 @@ const BOOL_KEYS: (keyof SimulatorParams)[] = [
 const NUM_KEYS: (keyof SimulatorParams)[] = [
   'windScale', 'solarScale',
   'batteryPowerMW', 'batteryCapacityMWh',
-  'backupPowerMW', 'backupCapacityMWh',
+  'backupPowerMW',
   'hydroPowerMW', 'hydroCapacityGWh',
   'hydroPumpPowerMW', 'hydroPumpEfficiency',
 ];

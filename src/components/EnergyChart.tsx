@@ -40,6 +40,20 @@ function getWeeksInYear(year: number): number {
   return Math.ceil(days / 7);
 }
 
+const SHORT_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function getWeekDateRange(year: number, weekIdx: number): { start: string; end: string } {
+  const startOfYear = new Date(Date.UTC(year, 0, 1));
+  const weekStart = new Date(startOfYear.getTime() + weekIdx * 7 * 86_400_000);
+  const weekEnd = new Date(weekStart.getTime() + 6 * 86_400_000);
+  // Clamp end to Dec 31
+  const yearEnd = new Date(Date.UTC(year, 11, 31));
+  const clampedEnd = weekEnd > yearEnd ? yearEnd : weekEnd;
+  const fmtStart = `${weekStart.getUTCDate()} ${SHORT_MONTH_NAMES[weekStart.getUTCMonth()]}`;
+  const fmtEnd = `${clampedEnd.getUTCDate()} ${SHORT_MONTH_NAMES[clampedEnd.getUTCMonth()]}`;
+  return { start: fmtStart, end: fmtEnd };
+}
+
 function filterByPeriod<T extends { t: string }>(
   data: T[],
   mode: ViewMode,
@@ -335,12 +349,14 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult, ch
     }
   }
 
-  const title =
-    mode === 'month'
-      ? `${MONTH_NAMES[selectedMonth]} ${year}`
-      : mode === 'week'
-        ? `Week ${selectedWeek + 1}, ${year}`
-        : `${selectedDay}`;
+  const title = (() => {
+    if (mode === 'month') return `${MONTH_NAMES[selectedMonth]} ${year}`;
+    if (mode === 'week') {
+      const range = getWeekDateRange(year, selectedWeek);
+      return `${range.start} – ${range.end} ${year}`;
+    }
+    return selectedDay;
+  })();
 
   return (
     <div className={`chart-container${fullscreen ? ' chart-fullscreen' : ''}`}>
@@ -396,11 +412,14 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult, ch
               }
             }}>&lsaquo;</button>
             <select value={selectedWeek} onChange={(e) => setSelectedWeek(Number(e.target.value))} className="period-selector">
-              {Array.from({ length: weeksInYear }, (_, i) => (
-                <option key={i} value={i}>
-                  Week {i + 1}
-                </option>
-              ))}
+              {Array.from({ length: weeksInYear }, (_, i) => {
+                const range = getWeekDateRange(year, i);
+                return (
+                  <option key={i} value={i}>
+                    {range.start} – {range.end}
+                  </option>
+                );
+              })}
             </select>
             <button className="nav-arrow" disabled={selectedWeek >= weeksInYear - 1 && !onYearChange} onClick={() => {
               if (selectedWeek >= weeksInYear - 1 && onYearChange) {
@@ -512,6 +531,12 @@ function SimStatsBar({ stats, totalHours, year, onChartViewChange }: { stats: Si
         <span className="sim-stat-label">Curtailed</span>
         <span className="sim-stat-value">{formatGWh(stats.totalCurtailedMWh)}</span>
       </div>
+      {stats.totalBackupMWh > 0 && (
+        <div className="sim-stat">
+          <span className="sim-stat-label">Backup used</span>
+          <span className="sim-stat-value">{formatGWh(stats.totalBackupMWh)}</span>
+        </div>
+      )}
       {stats.totalHydroSavedMWh > 0 && (
         <div className="sim-stat">
           <span className="sim-stat-label">Hydro saved</span>

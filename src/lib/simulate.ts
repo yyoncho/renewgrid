@@ -34,6 +34,7 @@ export interface SimStats {
   hoursWithUnmet: number;
   maxUnmetMW: number;
   maxUnmetTimestamp: string;
+  totalBackupMWh: number;
   totalHydroSavedMWh: number;
   totalHydroPumpedMWh: number;
   finalHydroSocPct: number;
@@ -115,13 +116,13 @@ export function simulate(
   let hydroSOC = getInitialHydroSoc(simData[0]?.t ?? '', params, hydroFilling, historicalMinMWh);
   // Clamp to capacity
   hydroSOC = Math.min(hydroSOC, hydroCapMWh);
-  let backupRemaining = params.backupCapacityMWh;
 
   let totalUnmetMWh = 0;
   let totalCurtailedMWh = 0;
   let hoursWithUnmet = 0;
   let maxUnmetMW = 0;
   let maxUnmetTimestamp = '';
+  let totalBackupMWh = 0;
   let totalHydroSavedMWh = 0;
   let totalHydroPumpedMWh = 0;
 
@@ -253,9 +254,8 @@ export function simulate(
       }
 
       if (gap > 0) {
-        const bg = Math.min(gap, params.backupPowerMW, backupRemaining);
+        const bg = Math.min(gap, params.backupPowerMW);
         backupGen = bg;
-        backupRemaining -= bg;
         gap -= bg;
       }
 
@@ -290,6 +290,7 @@ export function simulate(
 
     totalUnmetMWh += unmetDemand;
     totalCurtailedMWh += curtailed;
+    totalBackupMWh += backupGen;
     if (unmetDemand > 0) hoursWithUnmet++;
     if (unmetDemand > maxUnmetMW) { maxUnmetMW = unmetDemand; maxUnmetTimestamp = pre.t; }
 
@@ -310,7 +311,7 @@ export function simulate(
     hours,
     stats: {
       totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
-      totalHydroSavedMWh, totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
+      totalBackupMWh, totalHydroSavedMWh, totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
     },
   };
 }

@@ -192,12 +192,6 @@ export function SimulatorPanel({ params, onChange, hydroStats, year }: PanelProp
           unit="MW"
           onChange={(v) => update({ backupPowerMW: v })}
         />
-        <NumberInput
-          label="Capacity"
-          value={params.backupCapacityMWh}
-          unit="MWh"
-          onChange={(v) => update({ backupCapacityMWh: v })}
-        />
       </section>
 
       <section className="sim-section">

@@ -13,9 +13,8 @@ export interface SimulatorParams {
   batteryPowerMW: number;
   batteryCapacityMWh: number;
 
-  // Backup generator
+  // Backup generator (unlimited energy, power-limited)
   backupPowerMW: number;
-  backupCapacityMWh: number;
 
   // Hydro reservoir
   hydroPowerMW: number;
@@ -44,7 +43,6 @@ export const DEFAULT_PARAMS: SimulatorParams = {
   batteryCapacityMWh: 15000,
 
   backupPowerMW: 0,
-  backupCapacityMWh: 0,
 
   hydroPowerMW: 1600,
   hydroCapacityGWh: 1253,
