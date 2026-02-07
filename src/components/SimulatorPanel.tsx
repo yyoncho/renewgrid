@@ -1,6 +1,8 @@
 import { useCallback } from 'react';
 import type { SimulatorParams } from '../types/simulator';
+import type { CostParams, CostBreakdown } from '../types/optimizer';
 import type { HydroStats } from '../types';
+import type { OptimizerProgress, OptimizerResult, OptimizerStatus } from '../hooks/useOptimizer';
 
 interface ToggleProps {
   open: boolean;
@@ -14,6 +16,15 @@ interface PanelProps {
   onToggle: () => void;
   hydroStats?: HydroStats | null;
   year: number;
+  costParams: CostParams;
+  onCostParamsChange: (costParams: CostParams) => void;
+  onOptimize: () => void;
+  onApplyResult: () => void;
+  onCancelOptimize: () => void;
+  optimizerStatus: OptimizerStatus;
+  optimizerProgress: OptimizerProgress | null;
+  optimizerResult: OptimizerResult | null;
+  optimizerError: string | null;
 }
 
 function NumberInput({
@@ -72,6 +83,33 @@ function Checkbox({
   );
 }
 
+function formatCost(cost: number): string {
+  if (cost >= 1e9) return (cost / 1e9).toFixed(2) + 'B';
+  if (cost >= 1e6) return (cost / 1e6).toFixed(1) + 'M';
+  return cost.toLocaleString(undefined, { maximumFractionDigits: 0 });
+}
+
+function CostBreakdownDisplay({ breakdown }: { breakdown: CostBreakdown }) {
+  const items = [
+    { label: 'Solar CAPEX', value: breakdown.solarCapex },
+    { label: 'Wind CAPEX', value: breakdown.windCapex },
+    { label: 'Battery Power', value: breakdown.batteryPowerCapex },
+    { label: 'Battery Storage', value: breakdown.batteryStorageCapex },
+    { label: 'Backup Fuel', value: breakdown.backupOpex },
+  ].filter((i) => i.value > 0);
+
+  return (
+    <div className="sim-cost-breakdown">
+      {items.map((item) => (
+        <div key={item.label} className="sim-cost-row">
+          <span>{item.label}</span>
+          <span>EUR {formatCost(item.value)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function SimulatorToggle({ open, onToggle }: ToggleProps) {
   return (
     <button className="sim-toggle" onClick={onToggle}>
@@ -80,12 +118,24 @@ export function SimulatorToggle({ open, onToggle }: ToggleProps) {
   );
 }
 
-export function SimulatorPanel({ params, onChange, hydroStats, year }: PanelProps) {
+export function SimulatorPanel({
+  params, onChange, hydroStats, year,
+  costParams, onCostParamsChange,
+  onOptimize, onApplyResult, onCancelOptimize,
+  optimizerStatus, optimizerProgress, optimizerResult, optimizerError,
+}: PanelProps) {
   const update = useCallback(
     (patch: Partial<SimulatorParams>) => {
       onChange({ ...params, ...patch });
     },
     [params, onChange],
+  );
+
+  const updateCost = useCallback(
+    (patch: Partial<CostParams>) => {
+      onCostParamsChange({ ...costParams, ...patch });
+    },
+    [costParams, onCostParamsChange],
   );
 
   return (
@@ -239,7 +289,104 @@ export function SimulatorPanel({ params, onChange, hydroStats, year }: PanelProp
             )}
           </p>
         </div>
+      </section>
 
+      <section className="sim-section">
+        <h3>Cost Optimizer</h3>
+        <p className="sim-hint">
+          Find cheapest mix of renewables + battery. Backup fills any gap at fuel cost.
+        </p>
+
+        <NumberInput
+          label="Solar CAPEX"
+          value={costParams.solarCostPerKW}
+          unit="EUR/kW"
+          onChange={(v) => updateCost({ solarCostPerKW: v })}
+          min={0}
+          step={50}
+        />
+        <NumberInput
+          label="Wind CAPEX"
+          value={costParams.windCostPerKW}
+          unit="EUR/kW"
+          onChange={(v) => updateCost({ windCostPerKW: v })}
+          min={0}
+          step={50}
+        />
+        <NumberInput
+          label="Battery Power"
+          value={costParams.batteryCostPerKW}
+          unit="EUR/kW"
+          onChange={(v) => updateCost({ batteryCostPerKW: v })}
+          min={0}
+          step={10}
+        />
+        <NumberInput
+          label="Battery Storage"
+          value={costParams.batteryCostPerKWh}
+          unit="EUR/kWh"
+          onChange={(v) => updateCost({ batteryCostPerKWh: v })}
+          min={0}
+          step={10}
+        />
+        <NumberInput
+          label="Backup Fuel"
+          value={costParams.backupCostPerMWh}
+          unit="EUR/MWh"
+          onChange={(v) => updateCost({ backupCostPerMWh: v })}
+          min={0}
+          step={10}
+        />
+
+        {optimizerStatus === 'idle' && (
+          <button className="sim-optimize-btn" onClick={onOptimize}>
+            Find Optimal Configuration
+          </button>
+        )}
+
+        {optimizerStatus === 'running' && (
+          <div className="sim-optimizer-progress">
+            <div className="sim-progress-bar">
+              <div
+                className="sim-progress-fill"
+                style={{ width: `${optimizerProgress ? (optimizerProgress.iteration / optimizerProgress.totalIterations) * 100 : 0}%` }}
+              />
+            </div>
+            <p className="sim-hint">
+              {optimizerProgress
+                ? `Step ${optimizerProgress.iteration}/${optimizerProgress.totalIterations} — Best: EUR ${formatCost(optimizerProgress.bestCost)}`
+                : 'Starting...'}
+            </p>
+            <button className="sim-link-btn" onClick={onCancelOptimize}>Cancel</button>
+          </div>
+        )}
+
+        {optimizerStatus === 'done' && optimizerResult && (
+          <div className="sim-optimizer-result">
+            <div className="sim-optimizer-summary">
+              <div>Wind: {optimizerResult.windScale}x</div>
+              <div>Solar: {optimizerResult.solarScale}x</div>
+              <div>Battery: {optimizerResult.batteryPowerMW.toLocaleString()} MW / {optimizerResult.batteryCapacityMWh.toLocaleString()} MWh</div>
+              <div className="sim-optimizer-total">Total: EUR {formatCost(optimizerResult.totalCost)}</div>
+            </div>
+            <CostBreakdownDisplay breakdown={optimizerResult.breakdown} />
+            <div className="sim-optimizer-actions">
+              <button className="sim-optimize-btn" onClick={onApplyResult}>
+                Apply Result
+              </button>
+              <button className="sim-link-btn" onClick={onOptimize}>
+                Re-run
+              </button>
+            </div>
+          </div>
+        )}
+
+        {optimizerStatus === 'error' && (
+          <div className="sim-optimizer-error">
+            <p className="sim-hint" style={{ color: '#e74c3c' }}>Error: {optimizerError}</p>
+            <button className="sim-link-btn" onClick={onOptimize}>Retry</button>
+          </div>
+        )}
       </section>
     </div>
   );

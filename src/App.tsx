@@ -6,9 +6,13 @@ import { LoadingSpinner } from './components/LoadingSpinner';
 import { SimulatorToggle, SimulatorPanel } from './components/SimulatorPanel';
 import { useYearData } from './hooks/useYearData';
 import { useHydroStats } from './hooks/useHydroStats';
+import { useOptimizer } from './hooks/useOptimizer';
 import { simulate } from './lib/simulate';
 import { DEFAULT_PARAMS } from './types/simulator';
+import { DEFAULT_COST_PARAMS, DEFAULT_BOUNDS } from './types/optimizer';
 import type { SimulatorParams } from './types/simulator';
+import type { CostParams } from './types/optimizer';
+import type { HourlyRecord } from './types';
 
 // --- URL hash state encoding/decoding ---
 
@@ -26,6 +30,7 @@ interface AppState {
   simOpen: boolean;
   simParams: SimulatorParams;
   chartView: ChartView;
+  costParams: CostParams;
 }
 
 const BOOL_KEYS: (keyof SimulatorParams)[] = [
@@ -40,6 +45,11 @@ const NUM_KEYS: (keyof SimulatorParams)[] = [
 ];
 const NULLABLE_NUM_KEYS: (keyof SimulatorParams)[] = ['hydroInitialSocPct'];
 const NULLABLE_STR_KEYS: (keyof SimulatorParams)[] = ['simStartDate', 'simEndDate'];
+
+const COST_NUM_KEYS: (keyof CostParams)[] = [
+  'solarCostPerKW', 'windCostPerKW', 'batteryCostPerKW',
+  'batteryCostPerKWh', 'backupCostPerMWh',
+];
 
 function stateToHash(state: AppState): string {
   const p = new URLSearchParams();
@@ -75,6 +85,13 @@ function stateToHash(state: AppState): string {
     }
   }
 
+  // Cost params (only non-defaults)
+  const cp = state.costParams;
+  const cdef = DEFAULT_COST_PARAMS;
+  for (const k of COST_NUM_KEYS) {
+    if (cp[k] !== cdef[k]) p.set(k, String(cp[k]));
+  }
+
   return p.toString();
 }
 
@@ -97,7 +114,12 @@ function hashToState(): AppState {
   const hash = window.location.hash.slice(1);
   if (!hash) {
     const dates = defaultDatesForYear(2025);
-    return { year: 2025, simOpen: true, simParams: { ...DEFAULT_PARAMS, ...dates }, chartView: defaultChartView(2025) };
+    return {
+      year: 2025, simOpen: true,
+      simParams: { ...DEFAULT_PARAMS, ...dates },
+      chartView: defaultChartView(2025),
+      costParams: { ...DEFAULT_COST_PARAMS },
+    };
   }
 
   const p = new URLSearchParams(hash);
@@ -143,7 +165,28 @@ function hashToState(): AppState {
     if (simParams.simEndDate === null) simParams.simEndDate = dates.simEndDate;
   }
 
-  return { year, simOpen, simParams, chartView };
+  // Cost params
+  const costParams = { ...DEFAULT_COST_PARAMS };
+  for (const k of COST_NUM_KEYS) {
+    if (p.has(k)) {
+      const v = Number(p.get(k));
+      if (!isNaN(v)) (costParams as Record<string, unknown>)[k] = v;
+    }
+  }
+
+  return { year, simOpen, simParams, chartView, costParams };
+}
+
+function computeBaseMW(data: HourlyRecord[]): { baseSolarMW: number; baseWindMW: number } {
+  let maxSolar = 0;
+  let maxWind = 0;
+  for (const hour of data) {
+    const solar = hour.solar ?? 0;
+    const wind = (hour.wind_onshore ?? 0) + (hour.wind_offshore ?? 0);
+    if (solar > maxSolar) maxSolar = solar;
+    if (wind > maxWind) maxWind = wind;
+  }
+  return { baseSolarMW: maxSolar, baseWindMW: maxWind };
 }
 
 // --- App ---
@@ -154,19 +197,26 @@ export function App() {
   const [simOpen, setSimOpen] = useState(initial.simOpen);
   const [simParams, setSimParams] = useState<SimulatorParams>(initial.simParams);
   const [chartView, setChartView] = useState<ChartView>(initial.chartView);
+  const [costParams, setCostParams] = useState<CostParams>(initial.costParams);
   const { data, loading, error } = useYearData(year);
   const hydroStats = useHydroStats();
+  const optimizer = useOptimizer();
 
   const historicalMinMWh = hydroStats?.minFillingMWh ?? 0;
 
+  const baseMW = useMemo(() => {
+    if (!data) return { baseSolarMW: 0, baseWindMW: 0 };
+    return computeBaseMW(data.data);
+  }, [data]);
+
   // Sync state → URL hash
   const updateHash = useCallback(() => {
-    const hash = stateToHash({ year, simOpen, simParams, chartView });
+    const hash = stateToHash({ year, simOpen, simParams, chartView, costParams });
     const newUrl = `${window.location.pathname}#${hash}`;
     if (window.location.hash.slice(1) !== hash) {
       window.history.replaceState(null, '', newUrl);
     }
-  }, [year, simOpen, simParams, chartView]);
+  }, [year, simOpen, simParams, chartView, costParams]);
 
   useEffect(() => {
     updateHash();
@@ -182,6 +232,32 @@ export function App() {
     setYear(y);
     setSimParams((prev) => ({ ...prev, ...defaultDatesForYear(y) }));
   }, []);
+
+  const handleOptimize = useCallback(() => {
+    if (!data) return;
+    optimizer.run(
+      costParams,
+      DEFAULT_BOUNDS,
+      simParams,
+      data.data,
+      data.hydroFilling,
+      historicalMinMWh,
+      baseMW.baseSolarMW,
+      baseMW.baseWindMW,
+    );
+  }, [costParams, simParams, data, historicalMinMWh, baseMW, optimizer]);
+
+  const handleApplyResult = useCallback(() => {
+    if (!optimizer.result) return;
+    setSimParams((prev) => ({
+      ...prev,
+      windScale: optimizer.result!.windScale,
+      solarScale: optimizer.result!.solarScale,
+      batteryPowerMW: optimizer.result!.batteryPowerMW,
+      batteryCapacityMWh: optimizer.result!.batteryCapacityMWh,
+      backupPowerMW: 99999,
+    }));
+  }, [optimizer.result]);
 
   return (
     <div className="app">
@@ -227,6 +303,15 @@ export function App() {
             onToggle={() => setSimOpen(false)}
             hydroStats={hydroStats}
             year={year}
+            costParams={costParams}
+            onCostParamsChange={setCostParams}
+            onOptimize={handleOptimize}
+            onApplyResult={handleApplyResult}
+            onCancelOptimize={optimizer.cancel}
+            optimizerStatus={optimizer.status}
+            optimizerProgress={optimizer.progress}
+            optimizerResult={optimizer.result}
+            optimizerError={optimizer.error}
           />
         )}
       </div>

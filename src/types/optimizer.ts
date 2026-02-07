@@ -1,0 +1,62 @@
+import type { SimulatorParams } from './simulator';
+import type { HourlyRecord, HydroFillingRecord } from './index';
+
+/** User-provided cost assumptions */
+export interface CostParams {
+  solarCostPerKW: number;     // EUR/kW CAPEX for added solar
+  windCostPerKW: number;      // EUR/kW CAPEX for added wind
+  batteryCostPerKW: number;   // EUR/kW CAPEX for battery inverter
+  batteryCostPerKWh: number;  // EUR/kWh CAPEX for battery storage
+  backupCostPerMWh: number;   // EUR/MWh OPEX for backup fuel
+}
+
+export const DEFAULT_COST_PARAMS: CostParams = {
+  solarCostPerKW: 800,
+  windCostPerKW: 1200,
+  batteryCostPerKW: 200,
+  batteryCostPerKWh: 150,
+  backupCostPerMWh: 120,
+};
+
+/** Search bounds for each optimized variable */
+export interface OptimizationBounds {
+  windScale: [number, number];
+  solarScale: [number, number];
+  batteryPowerMW: [number, number];
+  batteryCapacityMWh: [number, number];
+}
+
+export const DEFAULT_BOUNDS: OptimizationBounds = {
+  windScale: [1, 30],
+  solarScale: [1, 30],
+  batteryPowerMW: [0, 50000],
+  batteryCapacityMWh: [0, 200000],
+};
+
+/** Messages from main thread to worker */
+export interface OptimizerRequest {
+  type: 'start';
+  costParams: CostParams;
+  bounds: OptimizationBounds;
+  simParams: SimulatorParams;
+  data: HourlyRecord[];
+  hydroFilling?: HydroFillingRecord[];
+  historicalMinMWh: number;
+  baseSolarMW: number;
+  baseWindMW: number;
+}
+
+/** Messages from worker to main thread */
+export type OptimizerResponse =
+  | { type: 'progress'; iteration: number; totalIterations: number; bestCost: number }
+  | { type: 'result'; windScale: number; solarScale: number; batteryPowerMW: number; batteryCapacityMWh: number; totalCost: number; breakdown: CostBreakdown }
+  | { type: 'error'; message: string };
+
+export interface CostBreakdown {
+  solarCapex: number;
+  windCapex: number;
+  batteryPowerCapex: number;
+  batteryStorageCapex: number;
+  backupOpex: number;
+  totalCost: number;
+}
