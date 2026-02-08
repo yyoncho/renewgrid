@@ -30,8 +30,9 @@ describe('computeTotalCost', () => {
       batteryCapacityMWh: 0,
       backupPowerMW: 0,
     };
-    const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 100);
-    expect(cost.vollCost).toBe(100 * DEFAULT_COST_PARAMS.vollPerMWh * DEFAULT_COST_PARAMS.amortizationYears);
+    const costParams = { ...DEFAULT_COST_PARAMS, vollPerMWh: 10000 };
+    const cost = computeTotalCost(params, costParams, 0, 0, 100);
+    expect(cost.vollCost).toBe(100 * 10000 * costParams.amortizationYears);
     expect(cost.totalCost).toBe(cost.vollCost);
   });
 
@@ -44,7 +45,8 @@ describe('computeTotalCost', () => {
       batteryCapacityMWh: 0,
       backupPowerMW: 0,
     };
-    const withUnmet = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 1000);
+    const costParams = { ...DEFAULT_COST_PARAMS, vollPerMWh: 10000 };
+    const withUnmet = computeTotalCost(params, costParams, 0, 0, 1000);
     // 1000 MWh * 10000 EUR/MWh * 25 years = 250M EUR
     expect(withUnmet.vollCost).toBe(250_000_000);
   });

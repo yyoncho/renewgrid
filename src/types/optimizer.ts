@@ -28,7 +28,7 @@ export const DEFAULT_COST_PARAMS: CostParams = {
   exportPricePerMWh: 0,
   installedSolarMW: 5000,
   installedWindMW: 700,
-  vollPerMWh: 10000,
+  vollPerMWh: 0,
   capacityPaymentPerKWYear: 0,
 };
 
