@@ -12,6 +12,7 @@ export interface SimulatorParams {
   // Battery storage
   batteryPowerMW: number;
   batteryCapacityMWh: number;
+  batteryInitialSocPct: number | null; // null = auto (100% full)
 
   // Backup generator (unlimited energy, power-limited)
   backupPowerMW: number;
@@ -41,6 +42,7 @@ export const DEFAULT_PARAMS: SimulatorParams = {
 
   batteryPowerMW: 5000,
   batteryCapacityMWh: 15000,
+  batteryInitialSocPct: null,
 
   backupPowerMW: 0,
 

@@ -43,7 +43,7 @@ const NUM_KEYS: (keyof SimulatorParams)[] = [
   'hydroPowerMW', 'hydroCapacityGWh',
   'hydroPumpPowerMW', 'hydroPumpEfficiency',
 ];
-const NULLABLE_NUM_KEYS: (keyof SimulatorParams)[] = ['hydroInitialSocPct'];
+const NULLABLE_NUM_KEYS: (keyof SimulatorParams)[] = ['hydroInitialSocPct', 'batteryInitialSocPct'];
 const NULLABLE_STR_KEYS: (keyof SimulatorParams)[] = ['simStartDate', 'simEndDate'];
 
 const COST_NUM_KEYS: (keyof CostParams)[] = [

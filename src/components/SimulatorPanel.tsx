@@ -132,6 +132,7 @@ export function SimulatorPanel({
   simResult,
 }: PanelProps) {
   const [costOpen, setCostOpen] = useState(false);
+  const [initOpen, setInitOpen] = useState(false);
 
   const systemCost = useMemo(() => {
     if (!simResult) return null;
@@ -282,31 +283,75 @@ export function SimulatorPanel({
           unit="GWh"
           onChange={(v) => update({ hydroCapacityGWh: v })}
         />
-        <div className="sim-field">
-          <label>Initial SOC</label>
-          <div className="sim-input-row">
-            <input
-              type="number"
-              value={params.hydroInitialSocPct ?? ''}
-              placeholder="auto"
-              min={0}
-              max={100}
-              step={1}
-              onChange={(e) => update({ hydroInitialSocPct: e.target.value === '' ? null : Number(e.target.value) })}
-            />
-            <span className="sim-unit">%</span>
-          </div>
-          <p className="sim-hint">
-            {params.hydroInitialSocPct === null
-              ? 'Using actual filling level from ENTSO-E data'
-              : 'Manual override'}{' '}
-            {params.hydroInitialSocPct !== null && (
-              <button className="sim-link-btn" onClick={() => update({ hydroInitialSocPct: null })}>
-                Reset to auto
-              </button>
-            )}
-          </p>
+      </section>
+
+      <section className="sim-section">
+        <div className="sim-section-header">
+          <h3>Initial Conditions</h3>
+          <button
+            className="sim-gear-btn"
+            onClick={() => setInitOpen(!initOpen)}
+            title="Initial state of charge"
+          >
+            {initOpen ? '\u2715' : '\u2699'}
+          </button>
         </div>
+        <p className="sim-hint">Starting state of charge for storage</p>
+
+        {initOpen && (
+          <div className="sim-cost-settings">
+            <div className="sim-field">
+              <label>Battery SOC</label>
+              <div className="sim-input-row">
+                <input
+                  type="number"
+                  value={params.batteryInitialSocPct ?? ''}
+                  placeholder="auto"
+                  min={0}
+                  max={100}
+                  step={1}
+                  onChange={(e) => update({ batteryInitialSocPct: e.target.value === '' ? null : Number(e.target.value) })}
+                />
+                <span className="sim-unit">%</span>
+              </div>
+              <p className="sim-hint">
+                {params.batteryInitialSocPct === null
+                  ? 'Auto: starts full (100%)'
+                  : 'Manual override'}{' '}
+                {params.batteryInitialSocPct !== null && (
+                  <button className="sim-link-btn" onClick={() => update({ batteryInitialSocPct: null })}>
+                    Reset to auto
+                  </button>
+                )}
+              </p>
+            </div>
+            <div className="sim-field">
+              <label>Hydro SOC</label>
+              <div className="sim-input-row">
+                <input
+                  type="number"
+                  value={params.hydroInitialSocPct ?? ''}
+                  placeholder="auto"
+                  min={0}
+                  max={100}
+                  step={1}
+                  onChange={(e) => update({ hydroInitialSocPct: e.target.value === '' ? null : Number(e.target.value) })}
+                />
+                <span className="sim-unit">%</span>
+              </div>
+              <p className="sim-hint">
+                {params.hydroInitialSocPct === null
+                  ? 'Using actual filling level from ENTSO-E data'
+                  : 'Manual override'}{' '}
+                {params.hydroInitialSocPct !== null && (
+                  <button className="sim-link-btn" onClick={() => update({ hydroInitialSocPct: null })}>
+                    Reset to auto
+                  </button>
+                )}
+              </p>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="sim-section">
