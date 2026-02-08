@@ -114,7 +114,7 @@ export function simulate(
   }
 
   const hydroCapMWh = params.hydroCapacityGWh * 1000;
-  let batterySOC = 0;
+  let batterySOC = params.batteryCapacityMWh;
   let hydroSOC = getInitialHydroSoc(simData[0]?.t ?? '', params, hydroFilling, historicalMinMWh);
   // Clamp to capacity
   hydroSOC = Math.min(hydroSOC, hydroCapMWh);

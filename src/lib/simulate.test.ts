@@ -83,10 +83,10 @@ describe('simulate', () => {
 
   it('battery charges from excess and discharges into deficit', () => {
     const data = [
-      // Hour 0: 500 MW excess → charges battery
-      makeHour('2025-01-01T00:00', 500, { solar: 1000 }),
-      // Hour 1: 500 MW deficit → battery should cover
-      makeHour('2025-01-01T01:00', 1000, { solar: 500 }),
+      // Hour 0: 500 MW deficit → battery discharges from full
+      makeHour('2025-01-01T00:00', 1000, { solar: 500 }),
+      // Hour 1: 500 MW excess → charges battery back
+      makeHour('2025-01-01T01:00', 500, { solar: 1000 }),
     ];
     const params: SimulatorParams = {
       ...BASE,
@@ -94,9 +94,12 @@ describe('simulate', () => {
       batteryCapacityMWh: 1000,
     };
     const result = simulate(data, params);
-    // Battery charged 500 * 0.9 = 450 MWh, then discharged 450 into 500 gap
-    expect(result.stats.totalUnmetMWh).toBe(50); // 500 - 450
-    expect(result.hours[1]!.batteryDischarge).toBeCloseTo(450);
+    // Battery starts full at 1000 MWh
+    // Hour 0: discharge 500, SOC → 500
+    // Hour 1: charge 500 * 0.9 = 450, SOC → 950
+    expect(result.stats.totalUnmetMWh).toBe(0);
+    expect(result.hours[0]!.batteryDischarge).toBeCloseTo(500);
+    expect(result.hours[1]!.batteryChargeIn).toBeCloseTo(500);
   });
 
   it('curtails excess when battery is full', () => {
@@ -109,8 +112,9 @@ describe('simulate', () => {
       batteryCapacityMWh: 200,
     };
     const result = simulate(data, params);
-    // Battery can take 200/0.9 ≈ 222.2 MW of the 1500 excess
-    expect(result.stats.totalCurtailedMWh).toBeCloseTo(1500 - 200 / 0.9, 0);
+    // Battery starts full at 200 MWh — no room to charge
+    // All 1500 MW excess is curtailed
+    expect(result.stats.totalCurtailedMWh).toBeCloseTo(1500, 0);
   });
 
   it('hydro reservoir discharges to cover deficit', () => {
