@@ -112,7 +112,7 @@ function buildStartingPoints(bounds: OptimizationBounds): Record<OptVar, number>
   ];
 }
 
-function coordinateDescent(
+export function coordinateDescent(
   start: Record<OptVar, number>,
   bounds: OptimizationBounds,
   evaluate: (values: Record<OptVar, number>) => number,

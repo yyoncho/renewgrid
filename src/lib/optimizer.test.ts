@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { computeTotalCost } from './optimizer';
+import { computeTotalCost, coordinateDescent } from './optimizer';
 import { DEFAULT_COST_PARAMS } from '../types/optimizer';
+import type { OptimizationBounds } from '../types/optimizer';
 import { DEFAULT_PARAMS } from '../types/simulator';
 import type { SimulatorParams } from '../types/simulator';
 
@@ -172,5 +173,114 @@ describe('LCOE', () => {
     const withCurtail = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 5000, 0, 10000);
     // exportPricePerMWh defaults to 0, so curtailment earns nothing
     expect(withCurtail.lcoe).toBe(noCurtail.lcoe);
+  });
+});
+
+// Bounds used by coordinateDescent tests (backupPowerMW not optimized but required by type)
+const TEST_BOUNDS: OptimizationBounds = {
+  windScale: [1, 10],
+  solarScale: [1, 10],
+  batteryPowerMW: [0, 5000],
+  batteryCapacityMWh: [0, 50000],
+  backupPowerMW: [0, 5000],
+};
+
+describe('coordinateDescent boundary evaluation', () => {
+  it('finds exact lower bounds when optimum is at lower boundary', () => {
+    // Cost increases away from lower bounds — optimum is at (1, 1, 0, 0)
+    // Without boundary check, GSS converges ~2% off the boundary
+    const evaluate = (v: Record<string, number>) =>
+      (v.windScale - 1) ** 2
+      + (v.solarScale - 1) ** 2
+      + v.batteryPowerMW ** 2
+      + v.batteryCapacityMWh ** 2;
+
+    const result = coordinateDescent(
+      { windScale: 5, solarScale: 5, batteryPowerMW: 2500, batteryCapacityMWh: 25000 },
+      TEST_BOUNDS,
+      evaluate,
+    );
+
+    expect(result.values.windScale).toBe(1);
+    expect(result.values.solarScale).toBe(1);
+    expect(result.values.batteryPowerMW).toBe(0);
+    expect(result.values.batteryCapacityMWh).toBe(0);
+    expect(result.cost).toBe(0);
+  });
+
+  it('finds exact upper bounds when optimum is at upper boundary', () => {
+    // Cost increases away from upper bounds — optimum is at (10, 10, 5000, 50000)
+    const evaluate = (v: Record<string, number>) =>
+      (v.windScale - 10) ** 2
+      + (v.solarScale - 10) ** 2
+      + (v.batteryPowerMW - 5000) ** 2
+      + (v.batteryCapacityMWh - 50000) ** 2;
+
+    const result = coordinateDescent(
+      { windScale: 5, solarScale: 5, batteryPowerMW: 2500, batteryCapacityMWh: 25000 },
+      TEST_BOUNDS,
+      evaluate,
+    );
+
+    expect(result.values.windScale).toBe(10);
+    expect(result.values.solarScale).toBe(10);
+    expect(result.values.batteryPowerMW).toBe(5000);
+    expect(result.values.batteryCapacityMWh).toBe(50000);
+    expect(result.cost).toBe(0);
+  });
+
+  it('finds interior optimum when minimum is inside bounds', () => {
+    // Optimum at (5, 5, 2500, 25000) — well inside bounds
+    const evaluate = (v: Record<string, number>) =>
+      (v.windScale - 5) ** 2
+      + (v.solarScale - 5) ** 2
+      + (v.batteryPowerMW - 2500) ** 2
+      + (v.batteryCapacityMWh - 25000) ** 2;
+
+    const result = coordinateDescent(
+      { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
+      TEST_BOUNDS,
+      evaluate,
+    );
+
+    // GSS tolerance is 2%, so values should be within that range
+    expect(result.values.windScale).toBeCloseTo(5, 0);
+    expect(result.values.solarScale).toBeCloseTo(5, 0);
+    expect(result.values.batteryPowerMW).toBeCloseTo(2500, -2);
+    expect(result.values.batteryCapacityMWh).toBeCloseTo(25000, -3);
+  });
+
+  it('handles monotonically decreasing cost (optimum at upper bound)', () => {
+    // Like free wind with expensive backup: more is always better
+    const evaluate = (v: Record<string, number>) =>
+      -v.windScale - v.solarScale - v.batteryPowerMW - v.batteryCapacityMWh;
+
+    const result = coordinateDescent(
+      { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
+      TEST_BOUNDS,
+      evaluate,
+    );
+
+    expect(result.values.windScale).toBe(10);
+    expect(result.values.solarScale).toBe(10);
+    expect(result.values.batteryPowerMW).toBe(5000);
+    expect(result.values.batteryCapacityMWh).toBe(50000);
+  });
+
+  it('handles monotonically increasing cost (optimum at lower bound)', () => {
+    // Like free gas: any build-out is pure waste
+    const evaluate = (v: Record<string, number>) =>
+      v.windScale + v.solarScale + v.batteryPowerMW + v.batteryCapacityMWh;
+
+    const result = coordinateDescent(
+      { windScale: 5, solarScale: 5, batteryPowerMW: 2500, batteryCapacityMWh: 25000 },
+      TEST_BOUNDS,
+      evaluate,
+    );
+
+    expect(result.values.windScale).toBe(1);
+    expect(result.values.solarScale).toBe(1);
+    expect(result.values.batteryPowerMW).toBe(0);
+    expect(result.values.batteryCapacityMWh).toBe(0);
   });
 });
