@@ -61,7 +61,7 @@ export interface OptimizeConfig {
   data: HourlyRecord[];
   hydroFilling?: HydroFillingRecord[];
   historicalMinMWh: number;
-  onProgress?: (iteration: number, totalIterations: number, bestCost: number) => void;
+  onProgress?: (iteration: number, totalIterations: number, bestCost: number, bestValues?: Record<OptVar, number>) => void;
 }
 
 export interface OptimizeResult {
@@ -230,7 +230,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       bestResult = result;
     }
 
-    onProgress?.(i + 1, totalSteps, bestResult.cost);
+    onProgress?.(i + 1, totalSteps, bestResult.cost, bestResult.values);
   }
 
   // Refinement: take the best result and do extra rounds of coordinate
@@ -239,7 +239,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
   if (refined.cost < bestResult!.cost) {
     bestResult = refined;
   }
-  onProgress?.(totalSteps, totalSteps, bestResult!.cost);
+  onProgress?.(totalSteps, totalSteps, bestResult!.cost, bestResult!.values);
 
   const finalValues = bestResult!.values;
   const final = deriveBackupAndCost(finalValues, baseSimParams, costParams, backupCap, data, hydroFilling, historicalMinMWh);

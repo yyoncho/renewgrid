@@ -62,7 +62,7 @@ export interface OptimizerRequest {
 
 /** Messages from worker to main thread */
 export type OptimizerResponse =
-  | { type: 'progress'; iteration: number; totalIterations: number; bestCost: number }
+  | { type: 'progress'; iteration: number; totalIterations: number; bestCost: number; bestConfig?: { windScale: number; solarScale: number; batteryPowerMW: number; batteryCapacityMWh: number } }
   | { type: 'result'; windScale: number; solarScale: number; batteryPowerMW: number; batteryCapacityMWh: number; backupPowerMW: number; totalCost: number; breakdown: CostBreakdown }
   | { type: 'error'; message: string };
 

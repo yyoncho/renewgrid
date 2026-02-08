@@ -92,12 +92,26 @@ function formatCost(cost: number): string {
   return cost.toLocaleString(undefined, { maximumFractionDigits: 0 });
 }
 
-function CostBreakdownDisplay({ breakdown }: { breakdown: CostBreakdown }) {
+function formatGW(mw: number): string {
+  if (mw >= 1000) return (mw / 1000).toFixed(1) + ' GW';
+  return mw.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' MW';
+}
+
+function formatGWh(mwh: number): string {
+  if (mwh >= 1000) return (mwh / 1000).toFixed(1) + ' GWh';
+  return mwh.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' MWh';
+}
+
+function CostBreakdownDisplay({ breakdown, params, costParams }: { breakdown: CostBreakdown; params?: SimulatorParams; costParams?: CostParams }) {
   const items = [
-    { label: 'Solar CAPEX', value: breakdown.solarCapex },
-    { label: 'Wind CAPEX', value: breakdown.windCapex },
-    { label: 'Battery CAPEX', value: breakdown.batteryCapex },
-    { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex },
+    { label: 'Solar CAPEX', value: breakdown.solarCapex,
+      capacity: params && costParams ? `${formatGW(params.solarScale * costParams.installedSolarMW)}` : undefined },
+    { label: 'Wind CAPEX', value: breakdown.windCapex,
+      capacity: params && costParams ? `${formatGW(params.windScale * costParams.installedWindMW)}` : undefined },
+    { label: 'Battery CAPEX', value: breakdown.batteryCapex,
+      capacity: params ? `${formatGW(params.batteryPowerMW)} / ${formatGWh(params.batteryCapacityMWh)}` : undefined },
+    { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex,
+      capacity: params ? `${formatGW(params.backupPowerMW)}` : undefined },
     { label: 'Backup Fuel', value: breakdown.backupOpex },
     { label: 'Unmet Demand (VOLL)', value: breakdown.vollCost },
     { label: 'Export Revenue', value: -breakdown.exportRevenue },
@@ -108,7 +122,7 @@ function CostBreakdownDisplay({ breakdown }: { breakdown: CostBreakdown }) {
     <div className="sim-cost-breakdown">
       {items.map((item) => (
         <div key={item.label} className="sim-cost-row">
-          <span>{item.label}</span>
+          <span>{item.label}{item.capacity && <span className="sim-hint"> ({item.capacity})</span>}</span>
           <span>{item.value < 0 ? '-' : ''}EUR {formatCost(Math.abs(item.value))}</span>
         </div>
       ))}
@@ -477,7 +491,7 @@ export function SimulatorPanel({
             {systemCost.lcoe > 0 && (
               <div className="sim-optimizer-total">LCOE: {systemCost.lcoe.toFixed(1)} EUR/MWh</div>
             )}
-            <CostBreakdownDisplay breakdown={systemCost} />
+            <CostBreakdownDisplay breakdown={systemCost} params={params} costParams={costParams} />
           </div>
         )}
 
@@ -494,6 +508,13 @@ export function SimulatorPanel({
                 ? `Step ${optimizerProgress.iteration}/${optimizerProgress.totalIterations} — Best: EUR ${formatCost(optimizerProgress.bestCost)}`
                 : 'Starting...'}
             </p>
+            {optimizerProgress?.bestConfig && (
+              <div className="sim-optimizer-summary">
+                <div>Wind: {optimizerProgress.bestConfig.windScale}x</div>
+                <div>Solar: {optimizerProgress.bestConfig.solarScale}x</div>
+                <div>Battery: {optimizerProgress.bestConfig.batteryPowerMW.toLocaleString()} MW / {optimizerProgress.bestConfig.batteryCapacityMWh.toLocaleString()} MWh</div>
+              </div>
+            )}
             <button className="sim-link-btn" onClick={onCancelOptimize}>Cancel</button>
           </div>
         ) : (
@@ -514,7 +535,11 @@ export function SimulatorPanel({
                 <div className="sim-optimizer-total">LCOE: {optimizerResult.breakdown.lcoe.toFixed(1)} EUR/MWh</div>
               )}
             </div>
-            <CostBreakdownDisplay breakdown={optimizerResult.breakdown} />
+            <CostBreakdownDisplay
+              breakdown={optimizerResult.breakdown}
+              params={{ ...params, ...optimizerResult }}
+              costParams={costParams}
+            />
             <button className="sim-optimize-btn" onClick={onApplyResult}>
               Apply Result
             </button>

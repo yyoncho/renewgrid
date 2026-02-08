@@ -7,6 +7,12 @@ export interface OptimizerProgress {
   iteration: number;
   totalIterations: number;
   bestCost: number;
+  bestConfig?: {
+    windScale: number;
+    solarScale: number;
+    batteryPowerMW: number;
+    batteryCapacityMWh: number;
+  };
 }
 
 export interface OptimizerResult {
@@ -62,7 +68,7 @@ export function useOptimizer() {
       const msg = e.data;
       switch (msg.type) {
         case 'progress':
-          setProgress({ iteration: msg.iteration, totalIterations: msg.totalIterations, bestCost: msg.bestCost });
+          setProgress({ iteration: msg.iteration, totalIterations: msg.totalIterations, bestCost: msg.bestCost, bestConfig: msg.bestConfig });
           break;
         case 'result':
           setResult({

@@ -13,8 +13,16 @@ self.onmessage = (e: MessageEvent<OptimizerRequest>) => {
       data: msg.data,
       hydroFilling: msg.hydroFilling,
       historicalMinMWh: msg.historicalMinMWh,
-      onProgress: (iteration, totalIterations, bestCost) => {
-        const response: OptimizerResponse = { type: 'progress', iteration, totalIterations, bestCost };
+      onProgress: (iteration, totalIterations, bestCost, bestValues) => {
+        const response: OptimizerResponse = {
+          type: 'progress', iteration, totalIterations, bestCost,
+          bestConfig: bestValues ? {
+            windScale: Math.round(bestValues.windScale * 10) / 10,
+            solarScale: Math.round(bestValues.solarScale * 10) / 10,
+            batteryPowerMW: Math.round(bestValues.batteryPowerMW),
+            batteryCapacityMWh: Math.round(bestValues.batteryCapacityMWh),
+          } : undefined,
+        };
         self.postMessage(response);
       },
     });
