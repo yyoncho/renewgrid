@@ -545,6 +545,12 @@ function SimStatsBar({ stats, totalHours, year, onChartViewChange }: { stats: Si
           <span className="sim-stat-value">{formatGWh(stats.totalBackupMWh)}</span>
         </div>
       )}
+      {stats.hoursWithBackup > 0 && (
+        <div className="sim-stat">
+          <span className="sim-stat-label">Backup hours</span>
+          <span className="sim-stat-value">{stats.hoursWithBackup.toLocaleString()} h</span>
+        </div>
+      )}
       {stats.maxBackupGenMW > 0 && (
         <div className="sim-stat sim-stat-clickable" onClick={handlePeakBackupClick}>
           <span className="sim-stat-label">Peak backup</span>

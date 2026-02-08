@@ -36,6 +36,7 @@ export interface SimStats {
   maxUnmetMW: number;
   maxUnmetTimestamp: string;
   totalBackupMWh: number;
+  hoursWithBackup: number;
   maxBackupGenMW: number;
   maxBackupTimestamp: string;
   totalHydroSavedMWh: number;
@@ -129,6 +130,7 @@ export function simulate(
   let maxUnmetMW = 0;
   let maxUnmetTimestamp = '';
   let totalBackupMWh = 0;
+  let hoursWithBackup = 0;
   let maxBackupGenMW = 0;
   let maxBackupTimestamp = '';
   let totalHydroSavedMWh = 0;
@@ -300,6 +302,7 @@ export function simulate(
     totalUnmetMWh += unmetDemand;
     totalCurtailedMWh += curtailed;
     totalBackupMWh += backupGen;
+    if (backupGen > 0) hoursWithBackup++;
     if (backupGen > maxBackupGenMW) { maxBackupGenMW = backupGen; maxBackupTimestamp = pre.t; }
     if (unmetDemand > 0) hoursWithUnmet++;
     if (unmetDemand > maxUnmetMW) { maxUnmetMW = unmetDemand; maxUnmetTimestamp = pre.t; }
@@ -321,7 +324,7 @@ export function simulate(
     hours,
     stats: {
       totalDemandMWh, totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
-      totalBackupMWh, maxBackupGenMW, maxBackupTimestamp, totalHydroSavedMWh, totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
+      totalBackupMWh, hoursWithBackup, maxBackupGenMW, maxBackupTimestamp, totalHydroSavedMWh, totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
     },
   };
 }
