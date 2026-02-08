@@ -29,10 +29,9 @@ export function computeTotalCost(
   // Capacity payment revenue for gas turbine availability (annualized)
   const capacityRevenue = params.backupPowerMW * costParams.capacityPaymentPerKWYear * 1000 * costParams.amortizationYears;
   const totalCost = solarCapex + windCapex + batteryCapex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue;
-  // LCOE: total lifetime cost / total lifetime energy delivered
-  const demandServedMWh = totalDemandMWh - totalUnmetMWh;
-  const lifetimeServedMWh = demandServedMWh * costParams.amortizationYears;
-  const lcoe = lifetimeServedMWh > 0 ? totalCost / lifetimeServedMWh : 0;
+  // LCOE: total lifetime cost / total lifetime demand consumed
+  const lifetimeDemandMWh = totalDemandMWh * costParams.amortizationYears;
+  const lcoe = lifetimeDemandMWh > 0 ? totalCost / lifetimeDemandMWh : 0;
   return {
     solarCapex,
     windCapex,

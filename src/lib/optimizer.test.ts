@@ -138,28 +138,28 @@ describe('LCOE', () => {
     backupPowerMW: 0,
   };
 
-  it('LCOE = total cost / lifetime energy delivered', () => {
+  it('LCOE = total cost / lifetime demand consumed', () => {
     // backupOpex: 1000 MWh * 120 EUR/MWh * 25 years = 3M EUR
-    // demand served: 5000 MWh/year * 25 years = 125,000 MWh
+    // demand: 5000 MWh/year * 25 years = 125,000 MWh
     // LCOE = 3,000,000 / 125,000 = 24 EUR/MWh
     const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 5000 };
     const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 1000, 0, 0, 5000);
     expect(cost.lcoe).toBeCloseTo(cost.totalCost / (5000 * DEFAULT_COST_PARAMS.amortizationYears));
   });
 
-  it('LCOE is zero when no demand is served', () => {
+  it('LCOE is zero when no demand', () => {
     const cost = computeTotalCost(ZERO_PARAMS, DEFAULT_COST_PARAMS, 0, 0, 0, 0);
     expect(cost.lcoe).toBe(0);
   });
 
-  it('LCOE excludes unmet demand from delivered energy', () => {
-    // totalDemand=10000, unmet=2000 → served=8000
+  it('LCOE uses total demand, not just served demand', () => {
+    // totalDemand=10000, unmet=2000 → LCOE based on full 10000 demand
     // backupCapex: 1000 MW * 500 EUR/kW * 1000 = 500M
-    // LCOE = 500M / (8000 * 25) = 2500 EUR/MWh
+    // LCOE = 500M / (10000 * 25) = 2000 EUR/MWh
     const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 1000 };
     const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 2000, 10000);
-    const servedLifetime = (10000 - 2000) * DEFAULT_COST_PARAMS.amortizationYears;
-    expect(cost.lcoe).toBeCloseTo(cost.totalCost / servedLifetime);
+    const demandLifetime = 10000 * DEFAULT_COST_PARAMS.amortizationYears;
+    expect(cost.lcoe).toBeCloseTo(cost.totalCost / demandLifetime);
   });
 
   it('export revenue lowers LCOE', () => {
