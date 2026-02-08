@@ -51,7 +51,8 @@ export function computeTotalCost(
 // minimum gas capacity needed for zero unmet demand given those choices.
 type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
 const OPT_VARS: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
-const MAX_ROUNDS = 3;
+const MAX_ROUNDS = 5;
+const REFINE_ROUNDS = 3;
 const GSS_TOLERANCE = 0.02;
 
 export interface OptimizeConfig {
@@ -74,26 +75,52 @@ export interface OptimizeResult {
   breakdown: CostBreakdown;
 }
 
-// Multi-start coordinate descent: run from several starting points to avoid
-// local minima caused by strong coupling between variables
-const STARTING_POINTS: Record<OptVar, number>[] = [
-  { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
-  { windScale: 5, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
-  { windScale: 15, solarScale: 5, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
-  { windScale: 5, solarScale: 15, batteryPowerMW: 5000, batteryCapacityMWh: 30000 },
-  { windScale: 10, solarScale: 10, batteryPowerMW: 20000, batteryCapacityMWh: 100000 },
-  // Storage-heavy: explore weekly/monthly battery storage
-  { windScale: 10, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 2000000 },
-];
+// Generate diverse starting points based on actual bounds.
+// Includes boundary extremes so the optimizer finds good solutions
+// even when some costs are near zero (e.g. free wind, free batteries).
+function buildStartingPoints(bounds: OptimizationBounds): Record<OptVar, number>[] {
+  const lo = (v: OptVar) => bounds[v][0];
+  const hi = (v: OptVar) => bounds[v][1];
+  const mid = (v: OptVar) => (bounds[v][0] + bounds[v][1]) / 2;
+
+  return [
+    // Baseline: current capacity
+    { windScale: lo('windScale'), solarScale: lo('solarScale'),
+      batteryPowerMW: lo('batteryPowerMW'), batteryCapacityMWh: lo('batteryCapacityMWh') },
+    // Moderate build-outs
+    { windScale: 5, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
+    { windScale: 15, solarScale: 5, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
+    { windScale: 5, solarScale: 15, batteryPowerMW: 5000, batteryCapacityMWh: 30000 },
+    { windScale: 10, solarScale: 10, batteryPowerMW: 20000, batteryCapacityMWh: 100000 },
+    // Storage-heavy: explore weekly/monthly battery storage
+    { windScale: 10, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 2000000 },
+    // Max wind — finds optimum when wind is very cheap/free
+    { windScale: hi('windScale'), solarScale: lo('solarScale'),
+      batteryPowerMW: mid('batteryPowerMW'), batteryCapacityMWh: mid('batteryCapacityMWh') },
+    // Max solar — finds optimum when solar is very cheap/free
+    { windScale: lo('windScale'), solarScale: hi('solarScale'),
+      batteryPowerMW: mid('batteryPowerMW'), batteryCapacityMWh: mid('batteryCapacityMWh') },
+    // Max battery — finds optimum when battery is very cheap/free
+    { windScale: mid('windScale'), solarScale: mid('solarScale'),
+      batteryPowerMW: hi('batteryPowerMW'), batteryCapacityMWh: hi('batteryCapacityMWh') },
+    // Max renewables, no battery — cheap wind+solar, expensive battery
+    { windScale: hi('windScale'), solarScale: hi('solarScale'),
+      batteryPowerMW: lo('batteryPowerMW'), batteryCapacityMWh: lo('batteryCapacityMWh') },
+    // Max everything — all components very cheap/free
+    { windScale: hi('windScale'), solarScale: hi('solarScale'),
+      batteryPowerMW: hi('batteryPowerMW'), batteryCapacityMWh: hi('batteryCapacityMWh') },
+  ];
+}
 
 function coordinateDescent(
   start: Record<OptVar, number>,
   bounds: OptimizationBounds,
   evaluate: (values: Record<OptVar, number>) => number,
+  rounds = MAX_ROUNDS,
 ): { values: Record<OptVar, number>; cost: number } {
   const current = { ...start };
 
-  for (let round = 0; round < MAX_ROUNDS; round++) {
+  for (let round = 0; round < rounds; round++) {
     for (const varName of OPT_VARS) {
       let a = bounds[varName][0];
       let b = bounds[varName][1];
@@ -167,12 +194,14 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     return deriveBackupAndCost(values, baseSimParams, costParams, backupCap, data, hydroFilling, historicalMinMWh).cost;
   }
 
-  const totalStarts = STARTING_POINTS.length;
+  const startingPoints = buildStartingPoints(bounds);
+  // +1 for the refinement pass on the best result
+  const totalSteps = startingPoints.length + 1;
   let bestResult: { values: Record<OptVar, number>; cost: number } | null = null;
 
-  for (let i = 0; i < totalStarts; i++) {
-    const start = STARTING_POINTS[i]!;
-    // Clamp starting point to bounds
+  for (let i = 0; i < startingPoints.length; i++) {
+    const start = startingPoints[i]!;
+    // Clamp starting point to bounds (for the hardcoded moderate points)
     const clamped: Record<OptVar, number> = {
       windScale: Math.max(bounds.windScale[0], Math.min(bounds.windScale[1], start.windScale)),
       solarScale: Math.max(bounds.solarScale[0], Math.min(bounds.solarScale[1], start.solarScale)),
@@ -186,8 +215,16 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       bestResult = result;
     }
 
-    onProgress?.(i + 1, totalStarts, bestResult.cost);
+    onProgress?.(i + 1, totalSteps, bestResult.cost);
   }
+
+  // Refinement: take the best result and do extra rounds of coordinate
+  // descent to resolve coupling between variables at the optimum
+  const refined = coordinateDescent(bestResult!.values, bounds, evaluate, REFINE_ROUNDS);
+  if (refined.cost < bestResult!.cost) {
+    bestResult = refined;
+  }
+  onProgress?.(totalSteps, totalSteps, bestResult!.cost);
 
   const finalValues = bestResult!.values;
   const final = deriveBackupAndCost(finalValues, baseSimParams, costParams, backupCap, data, hydroFilling, historicalMinMWh);
