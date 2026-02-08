@@ -6,6 +6,8 @@ import type { HourlyRecord } from '../types';
 import { GENERATION_KEYS, GENERATION_COLORS, GENERATION_LABELS } from '../types';
 import type { SimulatorParams } from '../types/simulator';
 import type { SimHour, SimStats } from '../lib/simulate';
+import type { CostParams } from '../types/optimizer';
+import { computeTotalCost } from '../lib/optimizer';
 
 const Plot = createPlotlyComponent(Plotly);
 
@@ -23,6 +25,7 @@ interface Props {
   year: number;
   onYearChange?: (year: number) => void;
   simParams?: SimulatorParams;
+  costParams?: CostParams;
   simResult?: { hours: SimHour[]; stats: SimStats } | null;
   chartView: ChartView;
   onChartViewChange: (view: ChartView) => void;
@@ -87,7 +90,7 @@ function formatGWh(mwh: number): string {
   return `${Math.round(mwh)} MWh`;
 }
 
-export function EnergyChart({ data, year, onYearChange, simParams, simResult, chartView, onChartViewChange }: Props) {
+export function EnergyChart({ data, year, onYearChange, simParams, costParams, simResult, chartView, onChartViewChange }: Props) {
   const mode = chartView.mode;
   const selectedMonth = chartView.month;
   const selectedWeek = chartView.week;
@@ -496,12 +499,12 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult, ch
         style={{ width: '100%' }}
       />
 
-      {hasSim && simResult && <SimStatsBar stats={simResult.stats} totalHours={simResult.hours.length} year={year} onChartViewChange={onChartViewChange} />}
+      {hasSim && simResult && <SimStatsBar stats={simResult.stats} totalHours={simResult.hours.length} year={year} simParams={simParams} costParams={costParams} onChartViewChange={onChartViewChange} />}
     </div>
   );
 }
 
-function SimStatsBar({ stats, totalHours, year, onChartViewChange }: { stats: SimStats; totalHours: number; year: number; onChartViewChange: (view: ChartView) => void }) {
+function SimStatsBar({ stats, totalHours, year, simParams, costParams, onChartViewChange }: { stats: SimStats; totalHours: number; year: number; simParams?: SimulatorParams; costParams?: CostParams; onChartViewChange: (view: ChartView) => void }) {
   const navigateToTimestamp = useCallback((timestamp: string) => {
     if (!timestamp) return;
     const d = new Date(timestamp);
@@ -569,6 +572,36 @@ function SimStatsBar({ stats, totalHours, year, onChartViewChange }: { stats: Si
           <span className="sim-stat-value">{formatGWh(stats.totalHydroPumpedMWh)}</span>
         </div>
       )}
+      {simParams && costParams && <CostStats simParams={simParams} costParams={costParams} stats={stats} />}
     </div>
+  );
+}
+
+function formatBillions(value: number): string {
+  const abs = Math.abs(value);
+  if (abs >= 1e9) return (value / 1e9).toFixed(1) + 'B';
+  if (abs >= 1e6) return (value / 1e6).toFixed(1) + 'M';
+  if (abs >= 1e3) return (value / 1e3).toFixed(0) + 'K';
+  return value.toFixed(0);
+}
+
+function CostStats({ simParams, costParams, stats }: { simParams: SimulatorParams; costParams: CostParams; stats: SimStats }) {
+  const cost = useMemo(() => computeTotalCost(
+    simParams, costParams,
+    stats.totalBackupMWh, stats.totalCurtailedMWh,
+    stats.totalUnmetMWh, stats.totalDemandMWh,
+  ), [simParams, costParams, stats]);
+
+  return (
+    <>
+      <div className="sim-stat">
+        <span className="sim-stat-label">System cost</span>
+        <span className="sim-stat-value">{formatBillions(cost.totalCost)} EUR</span>
+      </div>
+      <div className="sim-stat">
+        <span className="sim-stat-label">LCOE</span>
+        <span className="sim-stat-value">{cost.lcoe.toFixed(1)} EUR/MWh</span>
+      </div>
+    </>
   );
 }
