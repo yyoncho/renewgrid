@@ -143,7 +143,23 @@ function coordinateDescent(
         }
       }
 
-      current[varName] = (a + b) / 2;
+      // Check GSS midpoint + both boundary values — the optimum may sit
+      // exactly at a bound (e.g. wind=1x when gas is free, battery=0 when
+      // battery is expensive).  GSS only probes interior points so it
+      // can't find boundary optima without this step.
+      const candidates = [(a + b) / 2, bounds[varName][0], bounds[varName][1]];
+      let bestVal = candidates[0]!;
+      current[varName] = bestVal;
+      let bestCost = evaluate(current);
+      for (let c = 1; c < candidates.length; c++) {
+        current[varName] = candidates[c]!;
+        const cost = evaluate(current);
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestVal = candidates[c]!;
+        }
+      }
+      current[varName] = bestVal;
     }
   }
 
