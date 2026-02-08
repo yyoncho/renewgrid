@@ -262,6 +262,7 @@ export function App() {
                 year={year}
                 onYearChange={handleYearChange}
                 simParams={simOpen ? simParams : undefined}
+                costParams={simOpen ? costParams : undefined}
                 simResult={simResult}
                 chartView={chartView}
                 onChartViewChange={setChartView}
