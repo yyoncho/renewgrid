@@ -502,14 +502,22 @@ export function EnergyChart({ data, year, onYearChange, simParams, simResult, ch
 }
 
 function SimStatsBar({ stats, totalHours, year, onChartViewChange }: { stats: SimStats; totalHours: number; year: number; onChartViewChange: (view: ChartView) => void }) {
-  const handlePeakClick = useCallback(() => {
-    if (!stats.maxUnmetTimestamp) return;
-    const d = new Date(stats.maxUnmetTimestamp);
+  const navigateToTimestamp = useCallback((timestamp: string) => {
+    if (!timestamp) return;
+    const d = new Date(timestamp);
     const startOfYear = new Date(Date.UTC(year, 0, 1));
     const dayOfYear = Math.floor((d.getTime() - startOfYear.getTime()) / 86_400_000);
     const week = Math.floor(dayOfYear / 7);
-    onChartViewChange({ mode: 'week', month: d.getUTCMonth(), week, day: stats.maxUnmetTimestamp.slice(0, 10) });
-  }, [stats.maxUnmetTimestamp, year, onChartViewChange]);
+    onChartViewChange({ mode: 'week', month: d.getUTCMonth(), week, day: timestamp.slice(0, 10) });
+  }, [year, onChartViewChange]);
+
+  const handlePeakClick = useCallback(() => {
+    navigateToTimestamp(stats.maxUnmetTimestamp);
+  }, [stats.maxUnmetTimestamp, navigateToTimestamp]);
+
+  const handlePeakBackupClick = useCallback(() => {
+    navigateToTimestamp(stats.maxBackupTimestamp);
+  }, [stats.maxBackupTimestamp, navigateToTimestamp]);
 
   return (
     <div className="sim-stats">
@@ -535,6 +543,12 @@ function SimStatsBar({ stats, totalHours, year, onChartViewChange }: { stats: Si
         <div className="sim-stat">
           <span className="sim-stat-label">Backup used</span>
           <span className="sim-stat-value">{formatGWh(stats.totalBackupMWh)}</span>
+        </div>
+      )}
+      {stats.maxBackupGenMW > 0 && (
+        <div className="sim-stat sim-stat-clickable" onClick={handlePeakBackupClick}>
+          <span className="sim-stat-label">Peak backup</span>
+          <span className="sim-stat-value">{Math.round(stats.maxBackupGenMW)} MW</span>
         </div>
       )}
       {stats.totalHydroSavedMWh > 0 && (
