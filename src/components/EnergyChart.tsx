@@ -588,21 +588,22 @@ function formatBillions(value: number): string {
 function lcoeTooltip(cost: CostBreakdown, stats: SimStats, costParams: CostParams): string {
   const served = Math.max(0, stats.totalDemandMWh - stats.totalUnmetMWh);
   const lifetimeServed = served * costParams.amortizationYears;
+  const totalCapex = cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.backupCapex;
+  const totalOpex = cost.backupOpex + cost.solarOpex + cost.windOpex + cost.vollCost;
   const lines = [
-    `LCOE = Total CAPEX / Lifetime Served Energy`,
+    `LCOE = (CAPEX + Lifetime OPEX - Revenue) / Lifetime Served Energy`,
     ``,
-    `Total CAPEX: ${formatBillions(cost.totalCost)} EUR`,
-    `Amortization: ${costParams.amortizationYears} years`,
-    `Annual demand served: ${formatGWh(served)}`,
-    `Lifetime served: ${formatGWh(lifetimeServed)}`,
-    ``,
-    `LCOE = ${formatBillions(cost.totalCost)} / ${formatGWh(lifetimeServed)} = ${cost.lcoe.toFixed(1)} EUR/MWh`,
+    `CAPEX: ${formatBillions(totalCapex)} EUR`,
   ];
+  if (totalOpex > 0) lines.push(`Lifetime OPEX: ${formatBillions(totalOpex)} EUR`);
+  lines.push(
+    `Amortization: ${costParams.amortizationYears} years`,
+    `Served: ${formatGWh(served)}/yr, ${formatGWh(lifetimeServed)} lifetime`,
+    ``,
+    `LCOE = ${cost.lcoe.toFixed(1)} EUR/MWh`,
+  );
   if (stats.totalCurtailedMWh > 0) {
-    lines.push(``, `Curtailed: ${formatGWh(stats.totalCurtailedMWh)}/yr (wasted generation increases effective cost)`);
-  }
-  if (stats.totalUnmetMWh > 0) {
-    lines.push(``, `Unmet: ${formatGWh(stats.totalUnmetMWh)}/yr (reduces served energy, raises LCOE)`);
+    lines.push(`Curtailed: ${formatGWh(stats.totalCurtailedMWh)}/yr`);
   }
   return lines.join('\n');
 }
