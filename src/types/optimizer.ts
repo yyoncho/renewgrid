@@ -24,7 +24,7 @@ export const DEFAULT_COST_PARAMS: CostParams = {
   backupCapexPerKW: 500,
   backupCostPerMWh: 120,
   amortizationYears: 25,
-  existingBatteryMWh: 15000,
+  existingBatteryMWh: 0,
   exportPricePerMWh: 0,
   installedSolarMW: 5000,
   installedWindMW: 700,
