@@ -104,15 +104,11 @@ function formatGWh(mwh: number): string {
 
 function CostBreakdownDisplay({ breakdown, params, costParams }: { breakdown: CostBreakdown; params?: SimulatorParams; costParams?: CostParams }) {
   const items = [
-    { label: 'Solar CAPEX', value: breakdown.solarCapex,
+    { label: 'Solar', value: breakdown.solarCapex + breakdown.solarOpex,
       capacity: params && costParams ? `${formatGW(params.solarScale * costParams.installedSolarMW)}` : undefined },
-    { label: 'Solar O&M', value: breakdown.solarOpex,
-      capacity: params && costParams ? `${costParams.solarOpexPerKWYear} EUR/kW/yr` : undefined },
-    { label: 'Wind CAPEX', value: breakdown.windCapex,
+    { label: 'Wind', value: breakdown.windCapex + breakdown.windOpex,
       capacity: params && costParams ? `${formatGW(params.windScale * costParams.installedWindMW)}` : undefined },
-    { label: 'Wind O&M', value: breakdown.windOpex,
-      capacity: params && costParams ? `${costParams.windOpexPerKWYear} EUR/kW/yr` : undefined },
-    { label: 'Battery CAPEX', value: breakdown.batteryCapex,
+    { label: 'Battery', value: breakdown.batteryCapex,
       capacity: params && costParams ? `${formatGWh(Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh))} new` : undefined },
     { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex,
       capacity: params ? `${formatGW(params.backupPowerMW)}` : undefined },
