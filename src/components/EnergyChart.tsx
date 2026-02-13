@@ -620,8 +620,8 @@ function CostStats({ simParams, costParams, stats }: { simParams: SimulatorParam
   return (
     <>
       <div className="sim-stat">
-        <span className="sim-stat-label">System cost</span>
-        <span className="sim-stat-value">{formatBillions(cost.totalCost)} EUR</span>
+        <span className="sim-stat-label">CAPEX</span>
+        <span className="sim-stat-value">{formatBillions(cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.backupCapex)} EUR</span>
       </div>
       <div className="sim-stat" title={tooltip} style={{ cursor: 'help' }}>
         <span className="sim-stat-label">LCOE</span>

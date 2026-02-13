@@ -157,8 +157,6 @@ function CostBreakdownDisplay({ breakdown, params, costParams }: { breakdown: Co
       capacity: params && costParams ? `${formatGWh(Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh))} new` : undefined },
     { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex,
       capacity: params ? `${formatGW(params.backupPowerMW)}` : undefined },
-    { label: 'Backup Fuel', value: breakdown.backupOpex },
-    { label: 'Unmet Demand (VOLL)', value: breakdown.vollCost },
     { label: 'Export Revenue', value: -breakdown.exportRevenue },
     { label: 'Capacity Payments', value: -breakdown.capacityRevenue },
   ].filter((i) => i.value !== 0);
@@ -537,7 +535,7 @@ export function SimulatorPanel({
 
         {systemCost && (
           <div className="sim-system-cost">
-            <div className="sim-optimizer-total">System: EUR {formatCost(systemCost.totalCost)}</div>
+            <div className="sim-optimizer-total">CAPEX: EUR {formatCost(systemCost.solarCapex + systemCost.windCapex + systemCost.batteryCapex + systemCost.backupCapex)}</div>
             {systemCost.lcoe > 0 && (
               <div className="sim-optimizer-total" title={lcoeTooltip} style={{ cursor: 'help' }}>LCOE: {systemCost.lcoe.toFixed(1)} EUR/MWh</div>
             )}
@@ -580,7 +578,7 @@ export function SimulatorPanel({
               <div>Solar: {optimizerResult.solarScale}x</div>
               <div>Battery: {optimizerResult.batteryPowerMW.toLocaleString()} MW / {optimizerResult.batteryCapacityMWh.toLocaleString()} MWh</div>
               <div>Backup: {optimizerResult.backupPowerMW.toLocaleString()} MW</div>
-              <div className="sim-optimizer-total">Total: EUR {formatCost(optimizerResult.totalCost)}</div>
+              <div className="sim-optimizer-total">CAPEX: EUR {formatCost(optimizerResult.breakdown.solarCapex + optimizerResult.breakdown.windCapex + optimizerResult.breakdown.batteryCapex + optimizerResult.breakdown.backupCapex)}</div>
               {optimizerResult.breakdown.lcoe > 0 && (
                 <div className="sim-optimizer-total">LCOE: {optimizerResult.breakdown.lcoe.toFixed(1)} EUR/MWh</div>
               )}
