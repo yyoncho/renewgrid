@@ -102,6 +102,29 @@ function formatGWh(mwh: number): string {
   return mwh.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' MWh';
 }
 
+function buildLcoeTooltip(cost: CostBreakdown, stats: SimStats, costParams: CostParams): string {
+  const served = Math.max(0, stats.totalDemandMWh - stats.totalUnmetMWh);
+  const lifetimeServed = served * costParams.amortizationYears;
+  const lines = [
+    `LCOE = Total CAPEX / Lifetime Served Energy`,
+    ``,
+    `Total CAPEX: ${formatCost(cost.totalCost)} EUR`,
+    `Amortization: ${costParams.amortizationYears} years`,
+    `Annual demand served: ${formatGWh(served)}`,
+    `Lifetime served: ${formatGWh(lifetimeServed)}`,
+    ``,
+    `LCOE = ${formatCost(cost.totalCost)} / ${formatGWh(lifetimeServed)}`,
+    `     = ${cost.lcoe.toFixed(1)} EUR/MWh`,
+  ];
+  if (stats.totalCurtailedMWh > 0) {
+    lines.push(``, `Curtailed: ${formatGWh(stats.totalCurtailedMWh)}/yr (wasted generation increases effective cost)`);
+  }
+  if (stats.totalUnmetMWh > 0) {
+    lines.push(``, `Unmet: ${formatGWh(stats.totalUnmetMWh)}/yr (reduces served energy, raises LCOE)`);
+  }
+  return lines.join('\n');
+}
+
 function CostBreakdownDisplay({ breakdown, params, costParams }: { breakdown: CostBreakdown; params?: SimulatorParams; costParams?: CostParams }) {
   const items = [
     { label: 'Solar CAPEX', value: breakdown.solarCapex,
@@ -156,6 +179,11 @@ export function SimulatorPanel({
       simResult.stats.totalUnmetMWh, simResult.stats.totalDemandMWh,
     );
   }, [params, costParams, simResult]);
+
+  const lcoeTooltip = useMemo(() => {
+    if (!systemCost || !simResult) return '';
+    return buildLcoeTooltip(systemCost, simResult.stats, costParams);
+  }, [systemCost, simResult, costParams]);
 
   const update = useCallback(
     (patch: Partial<SimulatorParams>) => {
@@ -489,7 +517,7 @@ export function SimulatorPanel({
           <div className="sim-system-cost">
             <div className="sim-optimizer-total">System: EUR {formatCost(systemCost.totalCost)}</div>
             {systemCost.lcoe > 0 && (
-              <div className="sim-optimizer-total">LCOE: {systemCost.lcoe.toFixed(1)} EUR/MWh</div>
+              <div className="sim-optimizer-total" title={lcoeTooltip} style={{ cursor: 'help' }}>LCOE: {systemCost.lcoe.toFixed(1)} EUR/MWh</div>
             )}
             <CostBreakdownDisplay breakdown={systemCost} params={params} costParams={costParams} />
           </div>

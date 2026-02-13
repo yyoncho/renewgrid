@@ -6,7 +6,7 @@ import type { HourlyRecord } from '../types';
 import { GENERATION_KEYS, GENERATION_COLORS, GENERATION_LABELS } from '../types';
 import type { SimulatorParams } from '../types/simulator';
 import type { SimHour, SimStats } from '../lib/simulate';
-import type { CostParams } from '../types/optimizer';
+import type { CostParams, CostBreakdown } from '../types/optimizer';
 import { computeTotalCost } from '../lib/optimizer';
 
 const Plot = createPlotlyComponent(Plotly);
@@ -585,6 +585,28 @@ function formatBillions(value: number): string {
   return value.toFixed(0);
 }
 
+function lcoeTooltip(cost: CostBreakdown, stats: SimStats, costParams: CostParams): string {
+  const served = Math.max(0, stats.totalDemandMWh - stats.totalUnmetMWh);
+  const lifetimeServed = served * costParams.amortizationYears;
+  const lines = [
+    `LCOE = Total CAPEX / Lifetime Served Energy`,
+    ``,
+    `Total CAPEX: ${formatBillions(cost.totalCost)} EUR`,
+    `Amortization: ${costParams.amortizationYears} years`,
+    `Annual demand served: ${formatGWh(served)}`,
+    `Lifetime served: ${formatGWh(lifetimeServed)}`,
+    ``,
+    `LCOE = ${formatBillions(cost.totalCost)} / ${formatGWh(lifetimeServed)} = ${cost.lcoe.toFixed(1)} EUR/MWh`,
+  ];
+  if (stats.totalCurtailedMWh > 0) {
+    lines.push(``, `Curtailed: ${formatGWh(stats.totalCurtailedMWh)}/yr (wasted generation increases effective cost)`);
+  }
+  if (stats.totalUnmetMWh > 0) {
+    lines.push(``, `Unmet: ${formatGWh(stats.totalUnmetMWh)}/yr (reduces served energy, raises LCOE)`);
+  }
+  return lines.join('\n');
+}
+
 function CostStats({ simParams, costParams, stats }: { simParams: SimulatorParams; costParams: CostParams; stats: SimStats }) {
   const cost = useMemo(() => computeTotalCost(
     simParams, costParams,
@@ -592,13 +614,15 @@ function CostStats({ simParams, costParams, stats }: { simParams: SimulatorParam
     stats.totalUnmetMWh, stats.totalDemandMWh,
   ), [simParams, costParams, stats]);
 
+  const tooltip = useMemo(() => lcoeTooltip(cost, stats, costParams), [cost, stats, costParams]);
+
   return (
     <>
       <div className="sim-stat">
         <span className="sim-stat-label">System cost</span>
         <span className="sim-stat-value">{formatBillions(cost.totalCost)} EUR</span>
       </div>
-      <div className="sim-stat">
+      <div className="sim-stat" title={tooltip} style={{ cursor: 'help' }}>
         <span className="sim-stat-label">LCOE</span>
         <span className="sim-stat-value">{cost.lcoe.toFixed(1)} EUR/MWh</span>
       </div>
