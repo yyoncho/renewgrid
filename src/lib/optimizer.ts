@@ -63,8 +63,8 @@ export function computeTotalCost(
 // minimum gas capacity needed for zero unmet demand given those choices.
 type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
 const OPT_VARS: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
-const MAX_ROUNDS = 5;
-const REFINE_ROUNDS = 3;
+const COARSE_STEPS = 20;    // max steps per variable in coarse sweep
+const COARSE_PASSES = 3;    // passes to handle variable coupling
 const GSS_TOLERANCE = 0.02;
 
 export interface OptimizeConfig {
@@ -87,95 +87,88 @@ export interface OptimizeResult {
   breakdown: CostBreakdown;
 }
 
-// Generate diverse starting points based on actual bounds.
-// Includes boundary extremes so the optimizer finds good solutions
-// even when some costs are near zero (e.g. free wind, free batteries).
-function buildStartingPoints(bounds: OptimizationBounds): Record<OptVar, number>[] {
-  const lo = (v: OptVar) => bounds[v][0];
-  const hi = (v: OptVar) => bounds[v][1];
-  const mid = (v: OptVar) => (bounds[v][0] + bounds[v][1]) / 2;
-
-  return [
-    // Baseline: current capacity
-    { windScale: lo('windScale'), solarScale: lo('solarScale'),
-      batteryPowerMW: lo('batteryPowerMW'), batteryCapacityMWh: lo('batteryCapacityMWh') },
-    // Moderate build-outs
-    { windScale: 5, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
-    { windScale: 15, solarScale: 5, batteryPowerMW: 10000, batteryCapacityMWh: 50000 },
-    { windScale: 5, solarScale: 15, batteryPowerMW: 5000, batteryCapacityMWh: 30000 },
-    { windScale: 10, solarScale: 10, batteryPowerMW: 20000, batteryCapacityMWh: 100000 },
-    // Storage-heavy: explore weekly/monthly battery storage
-    { windScale: 10, solarScale: 10, batteryPowerMW: 10000, batteryCapacityMWh: 2000000 },
-    // Max wind — finds optimum when wind is very cheap/free
-    { windScale: hi('windScale'), solarScale: lo('solarScale'),
-      batteryPowerMW: mid('batteryPowerMW'), batteryCapacityMWh: mid('batteryCapacityMWh') },
-    // Max solar — finds optimum when solar is very cheap/free
-    { windScale: lo('windScale'), solarScale: hi('solarScale'),
-      batteryPowerMW: mid('batteryPowerMW'), batteryCapacityMWh: mid('batteryCapacityMWh') },
-    // Max battery — finds optimum when battery is very cheap/free
-    { windScale: mid('windScale'), solarScale: mid('solarScale'),
-      batteryPowerMW: hi('batteryPowerMW'), batteryCapacityMWh: hi('batteryCapacityMWh') },
-    // Max renewables, no battery — cheap wind+solar, expensive battery
-    { windScale: hi('windScale'), solarScale: hi('solarScale'),
-      batteryPowerMW: lo('batteryPowerMW'), batteryCapacityMWh: lo('batteryCapacityMWh') },
-    // Max everything — all components very cheap/free
-    { windScale: hi('windScale'), solarScale: hi('solarScale'),
-      batteryPowerMW: hi('batteryPowerMW'), batteryCapacityMWh: hi('batteryCapacityMWh') },
-  ];
-}
-
-export function coordinateDescent(
-  start: Record<OptVar, number>,
+/** Coarse sweep: step through a variable's range, stop when LCOE stops improving. */
+export function coarseSweep(
+  varName: OptVar,
+  current: Record<OptVar, number>,
   bounds: OptimizationBounds,
   evaluate: (values: Record<OptVar, number>) => number,
-  rounds = MAX_ROUNDS,
-): { values: Record<OptVar, number>; cost: number } {
-  const current = { ...start };
+): void {
+  const lo = bounds[varName][0];
+  const hi = bounds[varName][1];
+  const step = (hi - lo) / COARSE_STEPS;
+  if (step <= 0) return;
 
-  for (let round = 0; round < rounds; round++) {
-    for (const varName of OPT_VARS) {
-      let a = bounds[varName][0];
-      let b = bounds[varName][1];
-      const absTol = (b - a) * GSS_TOLERANCE;
+  // Evaluate at lower bound
+  current[varName] = lo;
+  let bestCost = evaluate(current);
+  let bestVal = lo;
 
-      while (b - a > absTol) {
-        const x1 = a + RESPHI * (b - a);
-        const x2 = b - RESPHI * (b - a);
-
-        current[varName] = x1;
-        const f1 = evaluate(current);
-
-        current[varName] = x2;
-        const f2 = evaluate(current);
-
-        if (f1 < f2) {
-          b = x2;
-        } else {
-          a = x1;
-        }
-      }
-
-      // Check GSS midpoint + both boundary values — the optimum may sit
-      // exactly at a bound (e.g. wind=1x when gas is free, battery=0 when
-      // battery is expensive).  GSS only probes interior points so it
-      // can't find boundary optima without this step.
-      const candidates = [(a + b) / 2, bounds[varName][0], bounds[varName][1]];
-      let bestVal = candidates[0]!;
-      current[varName] = bestVal;
-      let bestCost = evaluate(current);
-      for (let c = 1; c < candidates.length; c++) {
-        current[varName] = candidates[c]!;
-        const cost = evaluate(current);
-        if (cost < bestCost) {
-          bestCost = cost;
-          bestVal = candidates[c]!;
-        }
-      }
-      current[varName] = bestVal;
+  // Step upward, stop when LCOE increases
+  for (let i = 1; i <= COARSE_STEPS; i++) {
+    const val = Math.min(lo + i * step, hi);
+    current[varName] = val;
+    const cost = evaluate(current);
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestVal = val;
+    } else {
+      break; // LCOE went up — optimum is behind us
     }
   }
 
-  return { values: current, cost: evaluate(current) };
+  current[varName] = bestVal;
+}
+
+/** GSS refinement: narrow down one variable in [a, b] to tolerance. */
+export function gssRefine(
+  varName: OptVar,
+  current: Record<OptVar, number>,
+  bounds: OptimizationBounds,
+  evaluate: (values: Record<OptVar, number>) => number,
+): void {
+  const lo = bounds[varName][0];
+  const hi = bounds[varName][1];
+  const range = hi - lo;
+  if (range <= 0) return;
+
+  // Refine in a window around the current best (±1 coarse step), clamped to bounds
+  const coarseStep = range / COARSE_STEPS;
+  let a = Math.max(lo, current[varName] - coarseStep);
+  let b = Math.min(hi, current[varName] + coarseStep);
+  const absTol = (b - a) * GSS_TOLERANCE;
+
+  while (b - a > absTol) {
+    const x1 = a + RESPHI * (b - a);
+    const x2 = b - RESPHI * (b - a);
+
+    current[varName] = x1;
+    const f1 = evaluate(current);
+
+    current[varName] = x2;
+    const f2 = evaluate(current);
+
+    if (f1 < f2) {
+      b = x2;
+    } else {
+      a = x1;
+    }
+  }
+
+  // Check midpoint + both bounds of the refinement window
+  const candidates = [(a + b) / 2, lo, hi];
+  let bestVal = candidates[0]!;
+  current[varName] = bestVal;
+  let bestCost = evaluate(current);
+  for (let c = 1; c < candidates.length; c++) {
+    current[varName] = candidates[c]!;
+    const cost = evaluate(current);
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestVal = candidates[c]!;
+    }
+  }
+  current[varName] = bestVal;
 }
 
 /** Fast path: derive backup and cost using preprocessed data (no per-hour allocation). */
@@ -244,46 +237,40 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     return deriveBackupAndCostFast(values, pre, baseSimParams, costParams, backupCap).lcoe;
   }
 
-  const startingPoints = buildStartingPoints(bounds);
-  // +1 for the refinement pass on the best result
-  const totalSteps = startingPoints.length + 1;
-  let bestResult: { values: Record<OptVar, number>; cost: number } | null = null;
+  // Phase 1: Coarse sweeps — step each variable upward from the lower
+  // bound, stop as soon as LCOE stops improving.  Multiple passes handle
+  // coupling (optimal battery depends on solar/wind and vice versa).
+  const totalSteps = COARSE_PASSES + 1; // +1 for refinement
+  const current: Record<OptVar, number> = {
+    windScale: bounds.windScale[0],
+    solarScale: bounds.solarScale[0],
+    batteryPowerMW: bounds.batteryPowerMW[0],
+    batteryCapacityMWh: bounds.batteryCapacityMWh[0],
+  };
 
-  for (let i = 0; i < startingPoints.length; i++) {
-    const start = startingPoints[i]!;
-    // Clamp starting point to bounds (for the hardcoded moderate points)
-    const clamped: Record<OptVar, number> = {
-      windScale: Math.max(bounds.windScale[0], Math.min(bounds.windScale[1], start.windScale)),
-      solarScale: Math.max(bounds.solarScale[0], Math.min(bounds.solarScale[1], start.solarScale)),
-      batteryPowerMW: Math.max(bounds.batteryPowerMW[0], Math.min(bounds.batteryPowerMW[1], start.batteryPowerMW)),
-      batteryCapacityMWh: Math.max(bounds.batteryCapacityMWh[0], Math.min(bounds.batteryCapacityMWh[1], start.batteryCapacityMWh)),
-    };
-
-    const result = coordinateDescent(clamped, bounds, evaluate);
-
-    if (!bestResult || result.cost < bestResult.cost) {
-      bestResult = result;
+  for (let pass = 0; pass < COARSE_PASSES; pass++) {
+    for (const varName of OPT_VARS) {
+      coarseSweep(varName, current, bounds, evaluate);
     }
-
-    onProgress?.(i + 1, totalSteps, bestResult.cost, bestResult.values);
+    onProgress?.(pass + 1, totalSteps, evaluate(current), current);
   }
 
-  // Refinement: take the best result and do extra rounds of coordinate
-  // descent to resolve coupling between variables at the optimum
-  const refined = coordinateDescent(bestResult!.values, bounds, evaluate, REFINE_ROUNDS);
-  if (refined.cost < bestResult!.cost) {
-    bestResult = refined;
+  // Phase 2: GSS refinement — narrow down each variable in a tight
+  // window around the coarse optimum.
+  for (const varName of OPT_VARS) {
+    gssRefine(varName, current, bounds, evaluate);
   }
-  onProgress?.(totalSteps, totalSteps, bestResult!.cost, bestResult!.values);
 
-  const finalValues = bestResult!.values;
-  const final = deriveBackupAndCostFast(finalValues, pre, baseSimParams, costParams, backupCap);
+  const bestCost = evaluate(current);
+  onProgress?.(totalSteps, totalSteps, bestCost, current);
+
+  const final = deriveBackupAndCostFast(current, pre, baseSimParams, costParams, backupCap);
 
   return {
-    windScale: Math.round(finalValues.windScale * 10) / 10,
-    solarScale: Math.round(finalValues.solarScale * 10) / 10,
-    batteryPowerMW: Math.round(finalValues.batteryPowerMW),
-    batteryCapacityMWh: Math.round(finalValues.batteryCapacityMWh),
+    windScale: Math.round(current.windScale * 10) / 10,
+    solarScale: Math.round(current.solarScale * 10) / 10,
+    batteryPowerMW: Math.round(current.batteryPowerMW),
+    batteryCapacityMWh: Math.round(current.batteryCapacityMWh),
     backupPowerMW: final.backupPowerMW,
     totalCost: final.breakdown.totalCost,
     breakdown: final.breakdown,
