@@ -109,7 +109,7 @@ function CostBreakdownDisplay({ breakdown, params, costParams }: { breakdown: Co
     { label: 'Wind CAPEX', value: breakdown.windCapex,
       capacity: params && costParams ? `${formatGW(params.windScale * costParams.installedWindMW)}` : undefined },
     { label: 'Battery CAPEX', value: breakdown.batteryCapex,
-      capacity: params ? `${formatGW(params.batteryPowerMW)} / ${formatGWh(params.batteryCapacityMWh)}` : undefined },
+      capacity: params && costParams ? `${formatGWh(Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh))} new` : undefined },
     { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex,
       capacity: params ? `${formatGW(params.backupPowerMW)}` : undefined },
     { label: 'Backup Fuel', value: breakdown.backupOpex },
