@@ -87,7 +87,9 @@ export interface OptimizeResult {
   breakdown: CostBreakdown;
 }
 
-/** Coarse sweep: step through a variable's range, stop when LCOE stops improving. */
+/** Coarse sweep: step through a variable's range, stop when LCOE stops improving.
+ *  Tolerates one non-improving step (the curve may have small bumps from
+ *  curtailment before coupling with other variables resolves it). */
 export function coarseSweep(
   varName: OptVar,
   current: Record<OptVar, number>,
@@ -103,8 +105,9 @@ export function coarseSweep(
   current[varName] = lo;
   let bestCost = evaluate(current);
   let bestVal = lo;
+  let stale = 0; // consecutive steps without improvement
 
-  // Step upward, stop when LCOE increases
+  // Step upward, stop after 2 consecutive non-improving steps
   for (let i = 1; i <= COARSE_STEPS; i++) {
     const val = Math.min(lo + i * step, hi);
     current[varName] = val;
@@ -112,8 +115,10 @@ export function coarseSweep(
     if (cost < bestCost) {
       bestCost = cost;
       bestVal = val;
+      stale = 0;
     } else {
-      break; // LCOE went up — optimum is behind us
+      stale++;
+      if (stale >= 2) break;
     }
   }
 
