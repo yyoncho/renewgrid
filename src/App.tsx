@@ -5,6 +5,7 @@ import { StorageLevelChart } from './components/StorageLevelChart';
 import { LoadingSpinner } from './components/LoadingSpinner';
 import { SimulatorToggle, SimulatorPanel } from './components/SimulatorPanel';
 import { useYearData } from './hooks/useYearData';
+import { useMultiYearData } from './hooks/useMultiYearData';
 import { useHydroStats } from './hooks/useHydroStats';
 import { useOptimizer } from './hooks/useOptimizer';
 import { simulate } from './lib/simulate';
@@ -188,7 +189,12 @@ export function App() {
   const [simParams, setSimParams] = useState<SimulatorParams>(initial.simParams);
   const [chartView, setChartView] = useState<ChartView>(initial.chartView);
   const [costParams, setCostParams] = useState<CostParams>(initial.costParams);
-  const { data, loading, error } = useYearData(year);
+  const { data: yearData, loading, error } = useYearData(year);
+  const {
+    data: simData,
+    hydroFilling: simHydroFilling,
+    error: simError,
+  } = useMultiYearData(simParams.simStartDate, simParams.simEndDate);
   const hydroStats = useHydroStats();
   const optimizer = useOptimizer();
 
@@ -209,26 +215,26 @@ export function App() {
 
   // Run simulation at App level so both charts share the result
   const simResult = useMemo(() => {
-    if (!simOpen || !data) return null;
-    return simulate(data.data, simParams, data.hydroFilling, historicalMinMWh);
-  }, [simOpen, data, simParams, historicalMinMWh]);
+    if (!simOpen || !simData || simData.length === 0) return null;
+    return simulate(simData, simParams, simHydroFilling, historicalMinMWh);
+  }, [simOpen, simData, simParams, simHydroFilling, historicalMinMWh]);
 
   const handleYearChange = useCallback((y: number) => {
     setYear(y);
-    setSimParams((prev) => ({ ...prev, ...defaultDatesForYear(y) }));
+    // Year selector only changes chart view, does not affect simulation date range
   }, []);
 
   const handleOptimize = useCallback(() => {
-    if (!data) return;
+    if (!simData || simData.length === 0) return;
     optimizer.run(
       costParams,
       DEFAULT_BOUNDS,
       simParams,
-      data.data,
-      data.hydroFilling,
+      simData,
+      simHydroFilling,
       historicalMinMWh,
     );
-  }, [costParams, simParams, data, historicalMinMWh, optimizer]);
+  }, [costParams, simParams, simData, simHydroFilling, historicalMinMWh, optimizer]);
 
   const handleApplyResult = useCallback(() => {
     if (!optimizer.result) return;
@@ -255,10 +261,11 @@ export function App() {
         <main>
           {loading && <LoadingSpinner />}
           {error && <div className="error">{error}</div>}
-          {data && !loading && (
+          {simError && <div className="error">{simError}</div>}
+          {yearData && !loading && (
             <>
               <EnergyChart
-                data={data.data}
+                data={yearData.data}
                 year={year}
                 onYearChange={handleYearChange}
                 simParams={simOpen ? simParams : undefined}
@@ -270,7 +277,7 @@ export function App() {
               {simResult && (
                 <StorageLevelChart
                   simHours={simResult.hours}
-                  hydroFilling={data.hydroFilling}
+                  hydroFilling={yearData.hydroFilling}
                   hydroCapacityGWh={simParams.hydroCapacityGWh}
                   batteryCapacityMWh={simParams.batteryCapacityMWh}
                   historicalMinMWh={historicalMinMWh}
