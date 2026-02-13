@@ -27,7 +27,7 @@ interface PanelProps {
   optimizerProgress: OptimizerProgress | null;
   optimizerResult: OptimizerResult | null;
   optimizerError: string | null;
-  simResult: { stats: SimStats } | null;
+  simResult: { hours: { length: number }; stats: SimStats } | null;
 }
 
 function NumberInput({
@@ -197,6 +197,7 @@ export function SimulatorPanel({
       params, costParams,
       simResult.stats.totalBackupMWh, simResult.stats.totalCurtailedMWh,
       simResult.stats.totalUnmetMWh, simResult.stats.totalDemandMWh,
+      simResult.hours.length,
     );
   }, [params, costParams, simResult]);
 

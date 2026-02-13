@@ -335,3 +335,269 @@ export function simulate(
     },
   };
 }
+
+// ── Fast simulation path for optimizer ──────────────────────────────
+// Preprocesses data once, then runs dispatch on numeric arrays without
+// allocating per-hour objects. Only returns stats.
+
+export interface PreprocessedData {
+  demand: Float64Array;
+  baseWindGen: Float64Array;
+  baseSolarGen: Float64Array;
+  baseOtherGen: Float64Array;       // all non-wind, non-solar domestic gen
+  baseHydroDispatchable: Float64Array;
+  timestamps: string[];
+  replaceImport: boolean;
+  initialHydroSOC: number;
+  batteryInitialSocPct: number | null;
+  hydroCapMWh: number;
+  hydroPowerMW: number;
+  hydroPumpPowerMW: number;
+  hydroPumpEfficiency: number;
+  length: number;
+}
+
+export function preprocessForOptimizer(
+  data: HourlyRecord[],
+  params: SimulatorParams,
+  hydroFilling?: HydroFillingRecord[],
+  historicalMinMWh = 0,
+): PreprocessedData {
+  // Date-range filter (done once)
+  let simData = data;
+  if (params.simStartDate || params.simEndDate) {
+    simData = data.filter((h) => {
+      const date = h.t.slice(0, 10);
+      if (params.simStartDate && date < params.simStartDate) return false;
+      if (params.simEndDate && date > params.simEndDate) return false;
+      return true;
+    });
+  }
+
+  const n = simData.length;
+  const demand = new Float64Array(n);
+  const baseWindGen = new Float64Array(n);
+  const baseSolarGen = new Float64Array(n);
+  const baseOtherGen = new Float64Array(n);
+  const baseHydroDispatchable = new Float64Array(n);
+  const timestamps = new Array<string>(n);
+
+  for (let i = 0; i < n; i++) {
+    const hour = simData[i]!;
+    demand[i] = hour.demand ?? 0;
+    timestamps[i] = hour.t;
+
+    let windGen = 0;
+    let solarGen = 0;
+    let otherGen = 0;
+    let hydroDisp = 0;
+
+    for (const key of GENERATION_KEYS) {
+      if (key === 'other') continue;
+      let value = hour[key] ?? 0;
+      if (params.replaceCoal && COAL_KEYS.has(key)) value = 0;
+      if (params.replaceGas && GAS_KEYS.has(key)) value = 0;
+      if (params.replaceNuclear && NUCLEAR_KEYS.has(key)) value = 0;
+
+      if (WIND_KEYS.has(key)) windGen += value;
+      else if (SOLAR_KEYS.has(key)) solarGen += value;
+      else {
+        otherGen += value;
+        if (HYDRO_DISPATCHABLE_KEYS.has(key)) hydroDisp += value;
+      }
+    }
+
+    baseWindGen[i] = windGen;
+    baseSolarGen[i] = solarGen;
+    baseOtherGen[i] = otherGen;
+    baseHydroDispatchable[i] = hydroDisp;
+  }
+
+  const hydroCapMWh = params.hydroCapacityGWh * 1000;
+  const initialHydroSOC = Math.min(
+    getInitialHydroSoc(simData[0]?.t ?? '', params, hydroFilling, historicalMinMWh),
+    hydroCapMWh,
+  );
+
+  return {
+    demand, baseWindGen, baseSolarGen, baseOtherGen, baseHydroDispatchable,
+    timestamps, replaceImport: params.replaceImport, initialHydroSOC,
+    batteryInitialSocPct: params.batteryInitialSocPct,
+    hydroCapMWh, hydroPowerMW: params.hydroPowerMW,
+    hydroPumpPowerMW: params.hydroPumpPowerMW,
+    hydroPumpEfficiency: params.hydroPumpEfficiency,
+    length: n,
+  };
+}
+
+export interface FastSimParams {
+  windScale: number;
+  solarScale: number;
+  batteryPowerMW: number;
+  batteryCapacityMWh: number;
+  backupPowerMW: number;
+}
+
+export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats {
+  const n = pre.length;
+  const { hydroCapMWh, hydroPowerMW, hydroPumpPowerMW, hydroPumpEfficiency } = pre;
+  const hydroActive = hydroCapMWh > 0;
+
+  let batterySOC = pre.batteryInitialSocPct !== null
+    ? fp.batteryCapacityMWh * (pre.batteryInitialSocPct / 100)
+    : fp.batteryCapacityMWh;
+  let hydroSOC = pre.initialHydroSOC;
+
+  // Pre-compute totalGen per hour (changes with windScale/solarScale)
+  const totalGen = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const domesticGen = pre.baseOtherGen[i]! + pre.baseWindGen[i]! * fp.windScale + pre.baseSolarGen[i]! * fp.solarScale;
+    totalGen[i] = pre.replaceImport ? domesticGen : Math.max(pre.demand[i]!, domesticGen);
+  }
+
+  // Stats accumulators
+  let totalDemandMWh = 0;
+  let totalUnmetMWh = 0;
+  let totalCurtailedMWh = 0;
+  let hoursWithUnmet = 0;
+  let maxUnmetMW = 0;
+  let maxUnmetTimestamp = '';
+  let totalBackupMWh = 0;
+  let hoursWithBackup = 0;
+  let maxBackupGenMW = 0;
+  let maxBackupTimestamp = '';
+  let totalHydroSavedMWh = 0;
+  let totalHydroPumpedMWh = 0;
+
+  // Look-ahead helper (inline for performance)
+  function canBatteryCover(idx: number, soc: number): boolean {
+    const endIdx = Math.min(idx + LOOKAHEAD_HOURS, n);
+    let s = soc;
+    for (let j = idx; j < endIdx; j++) {
+      const hydroGen = hydroActive ? pre.baseHydroDispatchable[j]! : 0;
+      const gap = pre.demand[j]! - (totalGen[j]! - hydroGen);
+      if (gap > 0) {
+        s -= Math.min(gap, fp.batteryPowerMW);
+      } else {
+        s += (-gap) * BATTERY_EFFICIENCY;
+        if (s > fp.batteryCapacityMWh) s = fp.batteryCapacityMWh;
+      }
+      if (s < 0) return false;
+    }
+    return true;
+  }
+
+  // Dispatch loop
+  for (let idx = 0; idx < n; idx++) {
+    const demand = pre.demand[idx]!;
+    const hydroDispGen = hydroActive ? pre.baseHydroDispatchable[idx]! : 0;
+
+    // Hydro displacement: save to reservoir
+    const hydroRoom = hydroActive ? hydroCapMWh - hydroSOC : 0;
+    const saved = hydroActive ? Math.min(hydroDispGen, hydroRoom) : 0;
+    if (saved > 0) {
+      hydroSOC += saved;
+      totalHydroSavedMWh += saved;
+    }
+
+    let gap = demand - (totalGen[idx]! - saved);
+    let batteryDischarge = 0;
+    let hydroDispatch = 0;
+    let backupGen = 0;
+    let unmetDemand = 0;
+
+    if (gap > 0) {
+      const batteryCanCover = canBatteryCover(idx, batterySOC);
+
+      if (batteryCanCover || !hydroActive) {
+        const bd = Math.min(gap, fp.batteryPowerMW, batterySOC);
+        batteryDischarge = bd;
+        batterySOC -= bd;
+        gap -= bd;
+
+        if (gap > 0 && hydroActive && hydroSOC > 0) {
+          const hd = Math.min(gap, hydroPowerMW, hydroSOC);
+          hydroDispatch = hd;
+          hydroSOC -= hd;
+          gap -= hd;
+        }
+      } else {
+        if (hydroSOC > 0) {
+          const hd = Math.min(gap, hydroPowerMW, hydroSOC);
+          hydroDispatch = hd;
+          hydroSOC -= hd;
+          gap -= hd;
+        }
+
+        if (gap > 0) {
+          const bd = Math.min(gap, fp.batteryPowerMW, batterySOC);
+          batteryDischarge = bd;
+          batterySOC -= bd;
+          gap -= bd;
+        }
+
+        // Hydro-to-battery transfer
+        if (batteryDischarge === 0 && hydroSOC > 0) {
+          const sparePower = hydroPowerMW - hydroDispatch;
+          if (sparePower > 0) {
+            const batteryRoom = fp.batteryCapacityMWh - batterySOC;
+            const chargeRate = Math.min(sparePower, hydroSOC, batteryRoom / BATTERY_EFFICIENCY);
+            if (chargeRate > 0) {
+              hydroSOC -= chargeRate;
+              batterySOC += chargeRate * BATTERY_EFFICIENCY;
+            }
+          }
+        }
+      }
+
+      if (gap > 0) {
+        backupGen = Math.min(gap, fp.backupPowerMW);
+        gap -= backupGen;
+      }
+
+      unmetDemand = Math.max(0, gap);
+    } else {
+      let excess = -gap;
+
+      const batteryRoom = fp.batteryCapacityMWh - batterySOC;
+      const batteryCharge = Math.min(excess, batteryRoom / BATTERY_EFFICIENCY);
+      if (batteryCharge > 0) {
+        batterySOC += batteryCharge * BATTERY_EFFICIENCY;
+        excess -= batteryCharge;
+      }
+
+      if (excess > 0 && hydroActive && hydroPumpPowerMW > 0) {
+        const hRoom = hydroCapMWh - hydroSOC;
+        const pumpIn = Math.min(excess, hydroPumpPowerMW, hRoom / hydroPumpEfficiency);
+        if (pumpIn > 0) {
+          hydroSOC += pumpIn * hydroPumpEfficiency;
+          totalHydroPumpedMWh += pumpIn;
+          excess -= pumpIn;
+        }
+      }
+
+      totalCurtailedMWh += excess;
+    }
+
+    totalDemandMWh += demand;
+    totalUnmetMWh += unmetDemand;
+    totalBackupMWh += backupGen;
+    if (backupGen > 0) {
+      hoursWithBackup++;
+      if (backupGen > maxBackupGenMW) { maxBackupGenMW = backupGen; maxBackupTimestamp = pre.timestamps[idx]!; }
+    }
+    if (unmetDemand > 0) {
+      hoursWithUnmet++;
+      if (unmetDemand > maxUnmetMW) { maxUnmetMW = unmetDemand; maxUnmetTimestamp = pre.timestamps[idx]!; }
+    }
+  }
+
+  const finalHydroSocPct = hydroCapMWh > 0 ? (hydroSOC / hydroCapMWh) * 100 : 0;
+  const finalBatterySocPct = fp.batteryCapacityMWh > 0 ? (batterySOC / fp.batteryCapacityMWh) * 100 : 0;
+
+  return {
+    totalDemandMWh, totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
+    totalBackupMWh, hoursWithBackup, maxBackupGenMW, maxBackupTimestamp, totalHydroSavedMWh, totalHydroPumpedMWh,
+    finalHydroSocPct, finalBatterySocPct,
+  };
+}

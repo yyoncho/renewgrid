@@ -572,7 +572,7 @@ function SimStatsBar({ stats, totalHours, year, simParams, costParams, onChartVi
           <span className="sim-stat-value">{formatGWh(stats.totalHydroPumpedMWh)}</span>
         </div>
       )}
-      {simParams && costParams && <CostStats simParams={simParams} costParams={costParams} stats={stats} />}
+      {simParams && costParams && <CostStats simParams={simParams} costParams={costParams} stats={stats} simHours={totalHours} />}
     </div>
   );
 }
@@ -608,12 +608,13 @@ function lcoeTooltip(cost: CostBreakdown, stats: SimStats, costParams: CostParam
   return lines.join('\n');
 }
 
-function CostStats({ simParams, costParams, stats }: { simParams: SimulatorParams; costParams: CostParams; stats: SimStats }) {
+function CostStats({ simParams, costParams, stats, simHours }: { simParams: SimulatorParams; costParams: CostParams; stats: SimStats; simHours: number }) {
   const cost = useMemo(() => computeTotalCost(
     simParams, costParams,
     stats.totalBackupMWh, stats.totalCurtailedMWh,
     stats.totalUnmetMWh, stats.totalDemandMWh,
-  ), [simParams, costParams, stats]);
+    simHours,
+  ), [simParams, costParams, stats, simHours]);
 
   const tooltip = useMemo(() => lcoeTooltip(cost, stats, costParams), [cost, stats, costParams]);
 

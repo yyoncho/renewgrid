@@ -1,7 +1,8 @@
 import type { SimulatorParams } from '../types/simulator';
 import type { HourlyRecord, HydroFillingRecord } from '../types';
 import type { CostParams, OptimizationBounds, CostBreakdown } from '../types/optimizer';
-import { simulate } from './simulate';
+import { preprocessForOptimizer, simulateFast } from './simulate';
+import type { PreprocessedData, FastSimParams, SimStats } from './simulate';
 
 const RESPHI = 2 - (1 + Math.sqrt(5)) / 2; // ~0.382
 
@@ -12,7 +13,11 @@ export function computeTotalCost(
   totalCurtailedMWh = 0,
   totalUnmetMWh = 0,
   totalDemandMWh = 0,
+  simHours = 8760,
 ): CostBreakdown {
+  // simYears: how many years the simulation covers (for annualizing sim totals)
+  const simYears = Math.max(1, simHours / 8760);
+
   const solarCapex = Math.max(0, params.solarScale - 1) * costParams.installedSolarMW * costParams.solarCostPerKW * 1000;
   const windCapex = Math.max(0, params.windScale - 1) * costParams.installedWindMW * costParams.windCostPerKW * 1000;
   // Solar/Wind O&M (annualized over lifetime) — applied to total scaled capacity
@@ -23,18 +28,20 @@ export function computeTotalCost(
   const batteryCapex = newBatteryMWh * costParams.batteryCostPerKWh * 1000;
   // Gas turbine CAPEX
   const backupCapex = params.backupPowerMW * costParams.backupCapexPerKW * 1000;
-  // Annualize: compare CAPEX over lifetime with total OPEX over lifetime
-  const backupOpex = totalBackupMWh * costParams.backupCostPerMWh * costParams.amortizationYears;
+  // Sim totals are for the full sim period — annualize by dividing by simYears,
+  // then multiply by amortizationYears for lifetime cost
+  const annualFactor = costParams.amortizationYears / simYears;
+  const backupOpex = totalBackupMWh * costParams.backupCostPerMWh * annualFactor;
   // Export revenue offsets cost (annualized)
-  const exportRevenue = totalCurtailedMWh * costParams.exportPricePerMWh * costParams.amortizationYears;
+  const exportRevenue = totalCurtailedMWh * costParams.exportPricePerMWh * annualFactor;
   // VOLL penalty for unmet demand (annualized)
-  const vollCost = totalUnmetMWh * costParams.vollPerMWh * costParams.amortizationYears;
+  const vollCost = totalUnmetMWh * costParams.vollPerMWh * annualFactor;
   // Capacity payment revenue for gas turbine availability (annualized)
   const capacityRevenue = params.backupPowerMW * costParams.capacityPaymentPerKWYear * 1000 * costParams.amortizationYears;
   const totalCost = solarCapex + windCapex + solarOpex + windOpex + batteryCapex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue;
   // LCOE: total lifetime cost / useful energy served (demand minus unmet)
-  const servedMWh = Math.max(0, totalDemandMWh - totalUnmetMWh);
-  const lifetimeServedMWh = servedMWh * costParams.amortizationYears;
+  const annualServedMWh = Math.max(0, totalDemandMWh - totalUnmetMWh) / simYears;
+  const lifetimeServedMWh = annualServedMWh * costParams.amortizationYears;
   const lcoe = lifetimeServedMWh > 0 ? totalCost / lifetimeServedMWh : 0;
   return {
     solarCapex,
@@ -171,61 +178,70 @@ export function coordinateDescent(
   return { values: current, cost: evaluate(current) };
 }
 
-/** Simulate with large backup to find the minimum backup MW needed for zero
- *  unmet demand, then cap to the user's upper bound. */
-function deriveBackupAndCost(
+/** Fast path: derive backup and cost using preprocessed data (no per-hour allocation). */
+function deriveBackupAndCostFast(
   values: Record<OptVar, number>,
+  pre: PreprocessedData,
   baseSimParams: SimulatorParams,
   costParams: CostParams,
   backupCap: number,
-  data: HourlyRecord[],
-  hydroFilling: HydroFillingRecord[] | undefined,
-  historicalMinMWh: number,
-): { backupPowerMW: number; cost: number; breakdown: CostBreakdown; stats: ReturnType<typeof simulate>['stats'] } {
-  const baseParams: SimulatorParams = {
-    ...baseSimParams,
+): { backupPowerMW: number; cost: number; lcoe: number; breakdown: CostBreakdown; stats: SimStats } {
+  const fp: FastSimParams = {
     windScale: values.windScale,
     solarScale: values.solarScale,
     batteryPowerMW: values.batteryPowerMW,
     batteryCapacityMWh: values.batteryCapacityMWh,
+    backupPowerMW: 0,
+  };
+
+  const simParams: SimulatorParams = {
+    ...baseSimParams,
+    ...fp,
   };
 
   // When gas CAPEX is 0, no backup is available
   if (costParams.backupCapexPerKW <= 0) {
-    const finalParams: SimulatorParams = { ...baseParams, backupPowerMW: 0 };
-    const result = simulate(data, finalParams, hydroFilling, historicalMinMWh);
+    const stats = simulateFast(pre, fp);
     const breakdown = computeTotalCost(
-      finalParams, costParams,
-      result.stats.totalBackupMWh, result.stats.totalCurtailedMWh,
-      result.stats.totalUnmetMWh, result.stats.totalDemandMWh,
+      simParams, costParams,
+      stats.totalBackupMWh, stats.totalCurtailedMWh,
+      stats.totalUnmetMWh, stats.totalDemandMWh,
+      pre.length,
     );
-    return { backupPowerMW: 0, cost: breakdown.totalCost, breakdown, stats: result.stats };
+    return { backupPowerMW: 0, cost: breakdown.totalCost, lcoe: breakdown.lcoe, breakdown, stats };
   }
 
-  // Simulate with effectively unlimited backup to find the actual peak gap
-  const probeParams: SimulatorParams = { ...baseParams, backupPowerMW: 1e9 };
-  const probeResult = simulate(data, probeParams, hydroFilling, historicalMinMWh);
-  // Minimum backup needed = peak hourly backup dispatch, capped to user bound
-  const derivedBackup = Math.min(Math.ceil(probeResult.stats.maxBackupGenMW), backupCap);
-  const finalParams: SimulatorParams = { ...probeParams, backupPowerMW: derivedBackup };
-  // If capped, re-simulate to get accurate unmet demand stats
-  const finalResult = derivedBackup < probeResult.stats.maxBackupGenMW
-    ? simulate(data, finalParams, hydroFilling, historicalMinMWh)
-    : probeResult;
+  // Probe with unlimited backup to find peak gap
+  fp.backupPowerMW = 1e9;
+  const probeStats = simulateFast(pre, fp);
+  const derivedBackup = Math.min(Math.ceil(probeStats.maxBackupGenMW), backupCap);
+
+  // If capped, re-simulate for accurate unmet demand
+  fp.backupPowerMW = derivedBackup;
+  const finalStats = derivedBackup < probeStats.maxBackupGenMW
+    ? simulateFast(pre, fp)
+    : probeStats;
+
+  simParams.backupPowerMW = derivedBackup;
   const breakdown = computeTotalCost(
-    finalParams, costParams,
-    finalResult.stats.totalBackupMWh, finalResult.stats.totalCurtailedMWh,
-    finalResult.stats.totalUnmetMWh, finalResult.stats.totalDemandMWh,
+    simParams, costParams,
+    finalStats.totalBackupMWh, finalStats.totalCurtailedMWh,
+    finalStats.totalUnmetMWh, finalStats.totalDemandMWh,
+    pre.length,
   );
-  return { backupPowerMW: derivedBackup, cost: breakdown.totalCost, breakdown, stats: finalResult.stats };
+  return { backupPowerMW: derivedBackup, cost: breakdown.totalCost, lcoe: breakdown.lcoe, breakdown, stats: finalStats };
 }
 
 export function optimize(config: OptimizeConfig): OptimizeResult {
   const { costParams, bounds, baseSimParams, data, hydroFilling, historicalMinMWh, onProgress } = config;
   const backupCap = bounds.backupPowerMW[1];
 
+  // Preprocess data once — avoids repeated date filtering, generation key
+  // iteration, and object allocation on every evaluate() call.
+  const pre = preprocessForOptimizer(data, baseSimParams, hydroFilling, historicalMinMWh);
+
   function evaluate(values: Record<OptVar, number>): number {
-    return deriveBackupAndCost(values, baseSimParams, costParams, backupCap, data, hydroFilling, historicalMinMWh).cost;
+    return deriveBackupAndCostFast(values, pre, baseSimParams, costParams, backupCap).lcoe;
   }
 
   const startingPoints = buildStartingPoints(bounds);
@@ -261,7 +277,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
   onProgress?.(totalSteps, totalSteps, bestResult!.cost, bestResult!.values);
 
   const finalValues = bestResult!.values;
-  const final = deriveBackupAndCost(finalValues, baseSimParams, costParams, backupCap, data, hydroFilling, historicalMinMWh);
+  const final = deriveBackupAndCostFast(finalValues, pre, baseSimParams, costParams, backupCap);
 
   return {
     windScale: Math.round(finalValues.windScale * 10) / 10,
