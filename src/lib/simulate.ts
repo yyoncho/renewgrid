@@ -191,22 +191,23 @@ export function simulate(
     const generation = { ...pre.generation };
     const { demand, hydroDispatchableGen } = pre;
 
-    // Route all dispatchable hydro into reservoir storage (100% efficient)
-    // Skip hydro displacement when hydro capacity is zero (no reservoir modelling)
+    // Route dispatchable hydro into reservoir storage (100% efficient)
+    // Skip when hydro capacity is zero or dam is full — treat as forced generation
     const hydroDisplacementActive = hydroCapMWh > 0;
-    if (hydroDisplacementActive && hydroDispatchableGen > 0) {
-      const hydroRoom = hydroCapMWh - hydroSOC;
-      const saved = Math.min(hydroDispatchableGen, hydroRoom);
+    const hydroRoom = hydroDisplacementActive ? hydroCapMWh - hydroSOC : 0;
+    const saved = hydroDisplacementActive ? Math.min(hydroDispatchableGen, hydroRoom) : 0;
+    if (saved > 0) {
       hydroSOC += saved;
       totalHydroSavedMWh += saved;
+      // Scale down hydro generation keys proportionally — unsaved portion is forced generation
+      const scale = hydroDispatchableGen > 0 ? (hydroDispatchableGen - saved) / hydroDispatchableGen : 0;
       for (const key of HYDRO_DISPATCHABLE_KEYS) {
-        generation[key] = 0;
+        generation[key] *= scale;
       }
     }
 
-    // Gap is now computed without hydro dispatchable generation when displacement is active
-    const effectiveHydroGen = hydroDisplacementActive ? hydroDispatchableGen : 0;
-    let gap = demand - (pre.totalGen - effectiveHydroGen);
+    // Gap excludes the saved hydro (it's in storage now) but includes forced hydro
+    let gap = demand - (pre.totalGen - saved);
     let batteryDischarge = 0;
     let batteryChargeIn = 0;
     let hydroDispatch = 0;
