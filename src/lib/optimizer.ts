@@ -15,6 +15,9 @@ export function computeTotalCost(
 ): CostBreakdown {
   const solarCapex = Math.max(0, params.solarScale - 1) * costParams.installedSolarMW * costParams.solarCostPerKW * 1000;
   const windCapex = Math.max(0, params.windScale - 1) * costParams.installedWindMW * costParams.windCostPerKW * 1000;
+  // Solar/Wind O&M (annualized over lifetime) — applied to total scaled capacity
+  const solarOpex = params.solarScale * costParams.installedSolarMW * costParams.solarOpexPerKWYear * 1000 * costParams.amortizationYears;
+  const windOpex = params.windScale * costParams.installedWindMW * costParams.windOpexPerKWYear * 1000 * costParams.amortizationYears;
   // Only charge CAPEX for battery capacity above the existing baseline
   const newBatteryMWh = Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh);
   const batteryCapex = newBatteryMWh * costParams.batteryCostPerKWh * 1000;
@@ -28,13 +31,16 @@ export function computeTotalCost(
   const vollCost = totalUnmetMWh * costParams.vollPerMWh * costParams.amortizationYears;
   // Capacity payment revenue for gas turbine availability (annualized)
   const capacityRevenue = params.backupPowerMW * costParams.capacityPaymentPerKWYear * 1000 * costParams.amortizationYears;
-  const totalCost = solarCapex + windCapex + batteryCapex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue;
-  // LCOE: total lifetime cost / total lifetime demand consumed
-  const lifetimeDemandMWh = totalDemandMWh * costParams.amortizationYears;
-  const lcoe = lifetimeDemandMWh > 0 ? totalCost / lifetimeDemandMWh : 0;
+  const totalCost = solarCapex + windCapex + solarOpex + windOpex + batteryCapex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue;
+  // LCOE: total lifetime cost / useful energy served (demand minus unmet)
+  const servedMWh = Math.max(0, totalDemandMWh - totalUnmetMWh);
+  const lifetimeServedMWh = servedMWh * costParams.amortizationYears;
+  const lcoe = lifetimeServedMWh > 0 ? totalCost / lifetimeServedMWh : 0;
   return {
     solarCapex,
     windCapex,
+    solarOpex,
+    windOpex,
     batteryCapex,
     backupCapex,
     backupOpex,

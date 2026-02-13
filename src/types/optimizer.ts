@@ -5,6 +5,8 @@ import type { HourlyRecord, HydroFillingRecord } from './index';
 export interface CostParams {
   solarCostPerKW: number;       // EUR/kW CAPEX for added solar
   windCostPerKW: number;        // EUR/kW CAPEX for added wind
+  solarOpexPerKWYear: number;   // EUR/kW/year O&M for solar
+  windOpexPerKWYear: number;    // EUR/kW/year O&M for wind
   batteryCostPerKWh: number;    // EUR/kWh CAPEX for battery storage
   backupCapexPerKW: number;     // EUR/kW CAPEX for gas turbine capacity
   backupCostPerMWh: number;     // EUR/MWh OPEX for backup fuel
@@ -20,6 +22,8 @@ export interface CostParams {
 export const DEFAULT_COST_PARAMS: CostParams = {
   solarCostPerKW: 400,
   windCostPerKW: 1000,
+  solarOpexPerKWYear: 10,       // ~10 EUR/kW/year O&M for solar
+  windOpexPerKWYear: 30,        // ~30 EUR/kW/year O&M for wind
   batteryCostPerKWh: 120,
   backupCapexPerKW: 500,
   backupCostPerMWh: 120,
@@ -69,6 +73,8 @@ export type OptimizerResponse =
 export interface CostBreakdown {
   solarCapex: number;
   windCapex: number;
+  solarOpex: number;
+  windOpex: number;
   batteryCapex: number;
   backupCapex: number;
   backupOpex: number;

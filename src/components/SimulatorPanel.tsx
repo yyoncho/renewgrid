@@ -106,8 +106,12 @@ function CostBreakdownDisplay({ breakdown, params, costParams }: { breakdown: Co
   const items = [
     { label: 'Solar CAPEX', value: breakdown.solarCapex,
       capacity: params && costParams ? `${formatGW(params.solarScale * costParams.installedSolarMW)}` : undefined },
+    { label: 'Solar O&M', value: breakdown.solarOpex,
+      capacity: params && costParams ? `${costParams.solarOpexPerKWYear} EUR/kW/yr` : undefined },
     { label: 'Wind CAPEX', value: breakdown.windCapex,
       capacity: params && costParams ? `${formatGW(params.windScale * costParams.installedWindMW)}` : undefined },
+    { label: 'Wind O&M', value: breakdown.windOpex,
+      capacity: params && costParams ? `${costParams.windOpexPerKWYear} EUR/kW/yr` : undefined },
     { label: 'Battery CAPEX', value: breakdown.batteryCapex,
       capacity: params && costParams ? `${formatGWh(Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh))} new` : undefined },
     { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex,
@@ -394,12 +398,28 @@ export function SimulatorPanel({
               step={50}
             />
             <NumberInput
+              label="Solar O&M"
+              value={costParams.solarOpexPerKWYear}
+              unit="EUR/kW/yr"
+              onChange={(v) => updateCost({ solarOpexPerKWYear: v })}
+              min={0}
+              step={5}
+            />
+            <NumberInput
               label="Wind CAPEX"
               value={costParams.windCostPerKW}
               unit="EUR/kW"
               onChange={(v) => updateCost({ windCostPerKW: v })}
               min={0}
               step={50}
+            />
+            <NumberInput
+              label="Wind O&M"
+              value={costParams.windOpexPerKWYear}
+              unit="EUR/kW/yr"
+              onChange={(v) => updateCost({ windOpexPerKWYear: v })}
+              min={0}
+              step={5}
             />
             <NumberInput
               label="Battery CAPEX"

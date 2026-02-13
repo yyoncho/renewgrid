@@ -6,6 +6,7 @@ import { DEFAULT_PARAMS } from '../types/simulator';
 import type { SimulatorParams } from '../types/simulator';
 
 const BASE_PARAMS: SimulatorParams = { ...DEFAULT_PARAMS };
+const ZERO_OPEX_COST = { ...DEFAULT_COST_PARAMS, solarOpexPerKWYear: 0, windOpexPerKWYear: 0 };
 
 describe('computeTotalCost', () => {
   it('returns zero cost when nothing is built and no unmet demand', () => {
@@ -17,7 +18,7 @@ describe('computeTotalCost', () => {
       batteryCapacityMWh: 0,
       backupPowerMW: 0,
     };
-    const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 0);
+    const cost = computeTotalCost(params, ZERO_OPEX_COST, 0, 0, 0);
     expect(cost.totalCost).toBe(0);
   });
 
@@ -30,7 +31,7 @@ describe('computeTotalCost', () => {
       batteryCapacityMWh: 0,
       backupPowerMW: 0,
     };
-    const costParams = { ...DEFAULT_COST_PARAMS, vollPerMWh: 10000 };
+    const costParams = { ...ZERO_OPEX_COST, vollPerMWh: 10000 };
     const cost = computeTotalCost(params, costParams, 0, 0, 100);
     expect(cost.vollCost).toBe(100 * 10000 * costParams.amortizationYears);
     expect(cost.totalCost).toBe(cost.vollCost);
@@ -61,7 +62,7 @@ describe('computeTotalCost', () => {
       backupPowerMW: 1000,
     };
     const costParams = {
-      ...DEFAULT_COST_PARAMS,
+      ...ZERO_OPEX_COST,
       capacityPaymentPerKWYear: 50, // 50 EUR/kW/year
     };
     const cost = computeTotalCost(params, costParams, 0, 0, 0);
@@ -113,6 +114,22 @@ describe('computeTotalCost', () => {
     expect(cost.batteryCapex).toBe(10000 * DEFAULT_COST_PARAMS.batteryCostPerKWh * 1000);
   });
 
+  it('includes solar and wind OPEX for total scaled capacity', () => {
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2,
+      windScale: 3,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+    };
+    const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 0);
+    // Solar O&M: 2x * 5000 MW * 10 EUR/kW/yr * 1000 * 25 yr = 2.5B
+    expect(cost.solarOpex).toBe(2 * 5000 * 10 * 1000 * 25);
+    // Wind O&M: 3x * 700 MW * 30 EUR/kW/yr * 1000 * 25 yr = 1.575B
+    expect(cost.windOpex).toBe(3 * 700 * 30 * 1000 * 25);
+  });
+
   it('solar CAPEX only charges for added capacity above 1x', () => {
     const params: SimulatorParams = {
       ...BASE_PARAMS,
@@ -138,41 +155,37 @@ describe('LCOE', () => {
     backupPowerMW: 0,
   };
 
-  it('LCOE = total cost / lifetime demand consumed', () => {
-    // backupOpex: 1000 MWh * 120 EUR/MWh * 25 years = 3M EUR
-    // demand: 5000 MWh/year * 25 years = 125,000 MWh
-    // LCOE = 3,000,000 / 125,000 = 24 EUR/MWh
+  it('LCOE = total cost / lifetime served demand', () => {
     const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 5000 };
-    const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 1000, 0, 0, 5000);
-    expect(cost.lcoe).toBeCloseTo(cost.totalCost / (5000 * DEFAULT_COST_PARAMS.amortizationYears));
+    const cost = computeTotalCost(params, ZERO_OPEX_COST, 1000, 0, 0, 5000);
+    expect(cost.lcoe).toBeCloseTo(cost.totalCost / (5000 * ZERO_OPEX_COST.amortizationYears));
   });
 
   it('LCOE is zero when no demand', () => {
-    const cost = computeTotalCost(ZERO_PARAMS, DEFAULT_COST_PARAMS, 0, 0, 0, 0);
+    const cost = computeTotalCost(ZERO_PARAMS, ZERO_OPEX_COST, 0, 0, 0, 0);
     expect(cost.lcoe).toBe(0);
   });
 
-  it('LCOE uses total demand, not just served demand', () => {
-    // totalDemand=10000, unmet=2000 → LCOE based on full 10000 demand
-    // backupCapex: 1000 MW * 500 EUR/kW * 1000 = 500M
-    // LCOE = 500M / (10000 * 25) = 2000 EUR/MWh
+  it('LCOE uses served demand (total minus unmet)', () => {
+    // totalDemand=10000, unmet=2000 → served=8000
+    // LCOE = totalCost / (8000 * 25)
     const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 1000 };
-    const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 2000, 10000);
-    const demandLifetime = 10000 * DEFAULT_COST_PARAMS.amortizationYears;
-    expect(cost.lcoe).toBeCloseTo(cost.totalCost / demandLifetime);
+    const cost = computeTotalCost(params, ZERO_OPEX_COST, 0, 0, 2000, 10000);
+    const servedLifetime = (10000 - 2000) * ZERO_OPEX_COST.amortizationYears;
+    expect(cost.lcoe).toBeCloseTo(cost.totalCost / servedLifetime);
   });
 
   it('export revenue lowers LCOE', () => {
     const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 1000 };
-    const noExport = computeTotalCost(params, { ...DEFAULT_COST_PARAMS, exportPricePerMWh: 0 }, 0, 5000, 0, 10000);
-    const withExport = computeTotalCost(params, { ...DEFAULT_COST_PARAMS, exportPricePerMWh: 50 }, 0, 5000, 0, 10000);
+    const noExport = computeTotalCost(params, { ...ZERO_OPEX_COST, exportPricePerMWh: 0 }, 0, 5000, 0, 10000);
+    const withExport = computeTotalCost(params, { ...ZERO_OPEX_COST, exportPricePerMWh: 50 }, 0, 5000, 0, 10000);
     expect(withExport.lcoe).toBeLessThan(noExport.lcoe);
   });
 
   it('curtailment with zero export price does not affect LCOE', () => {
     const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 1000 };
-    const noCurtail = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 0, 10000);
-    const withCurtail = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 5000, 0, 10000);
+    const noCurtail = computeTotalCost(params, ZERO_OPEX_COST, 0, 0, 0, 10000);
+    const withCurtail = computeTotalCost(params, ZERO_OPEX_COST, 0, 5000, 0, 10000);
     // exportPricePerMWh defaults to 0, so curtailment earns nothing
     expect(withCurtail.lcoe).toBe(noCurtail.lcoe);
   });
