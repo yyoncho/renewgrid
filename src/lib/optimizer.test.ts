@@ -114,22 +114,6 @@ describe('computeTotalCost', () => {
     expect(cost.batteryCapex).toBe(10000 * DEFAULT_COST_PARAMS.batteryCostPerKWh * 1000);
   });
 
-  it('includes solar and wind OPEX for total scaled capacity', () => {
-    const params: SimulatorParams = {
-      ...BASE_PARAMS,
-      solarScale: 2,
-      windScale: 3,
-      batteryPowerMW: 0,
-      batteryCapacityMWh: 0,
-      backupPowerMW: 0,
-    };
-    const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 0);
-    // Solar O&M: 2x * 5000 MW * 10 EUR/kW/yr * 1000 * 25 yr = 2.5B
-    expect(cost.solarOpex).toBe(2 * 5000 * 10 * 1000 * 25);
-    // Wind O&M: 3x * 700 MW * 30 EUR/kW/yr * 1000 * 25 yr = 1.575B
-    expect(cost.windOpex).toBe(3 * 700 * 30 * 1000 * 25);
-  });
-
   it('solar CAPEX only charges for added capacity above 1x', () => {
     const params: SimulatorParams = {
       ...BASE_PARAMS,

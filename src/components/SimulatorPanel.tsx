@@ -104,11 +104,11 @@ function formatGWh(mwh: number): string {
 
 function CostBreakdownDisplay({ breakdown, params, costParams }: { breakdown: CostBreakdown; params?: SimulatorParams; costParams?: CostParams }) {
   const items = [
-    { label: 'Solar', value: breakdown.solarCapex + breakdown.solarOpex,
+    { label: 'Solar CAPEX', value: breakdown.solarCapex,
       capacity: params && costParams ? `${formatGW(params.solarScale * costParams.installedSolarMW)}` : undefined },
-    { label: 'Wind', value: breakdown.windCapex + breakdown.windOpex,
+    { label: 'Wind CAPEX', value: breakdown.windCapex,
       capacity: params && costParams ? `${formatGW(params.windScale * costParams.installedWindMW)}` : undefined },
-    { label: 'Battery', value: breakdown.batteryCapex,
+    { label: 'Battery CAPEX', value: breakdown.batteryCapex,
       capacity: params && costParams ? `${formatGWh(Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh))} new` : undefined },
     { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex,
       capacity: params ? `${formatGW(params.backupPowerMW)}` : undefined },
@@ -394,28 +394,12 @@ export function SimulatorPanel({
               step={50}
             />
             <NumberInput
-              label="Solar O&M"
-              value={costParams.solarOpexPerKWYear}
-              unit="EUR/kW/yr"
-              onChange={(v) => updateCost({ solarOpexPerKWYear: v })}
-              min={0}
-              step={5}
-            />
-            <NumberInput
               label="Wind CAPEX"
               value={costParams.windCostPerKW}
               unit="EUR/kW"
               onChange={(v) => updateCost({ windCostPerKW: v })}
               min={0}
               step={50}
-            />
-            <NumberInput
-              label="Wind O&M"
-              value={costParams.windOpexPerKWYear}
-              unit="EUR/kW/yr"
-              onChange={(v) => updateCost({ windOpexPerKWYear: v })}
-              min={0}
-              step={5}
             />
             <NumberInput
               label="Battery CAPEX"
