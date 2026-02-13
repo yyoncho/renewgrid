@@ -182,15 +182,28 @@ function deriveBackupAndCost(
   hydroFilling: HydroFillingRecord[] | undefined,
   historicalMinMWh: number,
 ): { backupPowerMW: number; cost: number; breakdown: CostBreakdown; stats: ReturnType<typeof simulate>['stats'] } {
-  // Simulate with effectively unlimited backup to find the actual peak gap
-  const probeParams: SimulatorParams = {
+  const baseParams: SimulatorParams = {
     ...baseSimParams,
     windScale: values.windScale,
     solarScale: values.solarScale,
     batteryPowerMW: values.batteryPowerMW,
     batteryCapacityMWh: values.batteryCapacityMWh,
-    backupPowerMW: 1e9,
   };
+
+  // When gas CAPEX is 0, no backup is available
+  if (costParams.backupCapexPerKW <= 0) {
+    const finalParams: SimulatorParams = { ...baseParams, backupPowerMW: 0 };
+    const result = simulate(data, finalParams, hydroFilling, historicalMinMWh);
+    const breakdown = computeTotalCost(
+      finalParams, costParams,
+      result.stats.totalBackupMWh, result.stats.totalCurtailedMWh,
+      result.stats.totalUnmetMWh, result.stats.totalDemandMWh,
+    );
+    return { backupPowerMW: 0, cost: breakdown.totalCost, breakdown, stats: result.stats };
+  }
+
+  // Simulate with effectively unlimited backup to find the actual peak gap
+  const probeParams: SimulatorParams = { ...baseParams, backupPowerMW: 1e9 };
   const probeResult = simulate(data, probeParams, hydroFilling, historicalMinMWh);
   // Minimum backup needed = peak hourly backup dispatch, capped to user bound
   const derivedBackup = Math.min(Math.ceil(probeResult.stats.maxBackupGenMW), backupCap);

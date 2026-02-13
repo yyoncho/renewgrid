@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { computeTotalCost, coordinateDescent } from './optimizer';
+import { computeTotalCost, coordinateDescent, optimize } from './optimizer';
 import { DEFAULT_COST_PARAMS } from '../types/optimizer';
 import type { OptimizationBounds } from '../types/optimizer';
 import { DEFAULT_PARAMS } from '../types/simulator';
 import type { SimulatorParams } from '../types/simulator';
+import type { HourlyRecord, GenerationKey } from '../types';
+import { GENERATION_KEYS } from '../types';
 
 const BASE_PARAMS: SimulatorParams = { ...DEFAULT_PARAMS };
 const ZERO_OPEX_COST = { ...DEFAULT_COST_PARAMS, solarOpexPerKWYear: 0, windOpexPerKWYear: 0 };
@@ -72,6 +74,23 @@ describe('computeTotalCost', () => {
     expect(cost.capacityRevenue).toBe(1_250_000_000);
     // Net: CAPEX - capacity revenue (should go negative)
     expect(cost.totalCost).toBe(cost.backupCapex - cost.capacityRevenue);
+  });
+
+  it('zero gas CAPEX means no backup in cost calculation', () => {
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 1,
+      windScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 1000,
+    };
+    const costParams = { ...ZERO_OPEX_COST, backupCapexPerKW: 0 };
+    const cost = computeTotalCost(params, costParams, 5000, 0, 0);
+    // Even with 1000 MW backup and 5000 MWh dispatch, CAPEX is 0
+    expect(cost.backupCapex).toBe(0);
+    // But OPEX still applies (fuel was burned)
+    expect(cost.backupOpex).toBe(5000 * costParams.backupCostPerMWh * costParams.amortizationYears);
   });
 
   it('backup fuel OPEX is annualized', () => {
@@ -281,5 +300,64 @@ describe('coordinateDescent boundary evaluation', () => {
     expect(result.values.solarScale).toBe(1);
     expect(result.values.batteryPowerMW).toBe(0);
     expect(result.values.batteryCapacityMWh).toBe(0);
+  });
+});
+
+function makeHour(
+  t: string,
+  demand: number,
+  gen: Partial<Record<GenerationKey, number>> = {},
+): HourlyRecord {
+  const rec: Record<string, number | string | null> = { t, demand };
+  for (const key of GENERATION_KEYS) {
+    rec[key] = gen[key] ?? 0;
+  }
+  return rec as unknown as HourlyRecord;
+}
+
+describe('optimizer with zero gas CAPEX', () => {
+  it('produces zero backup when backupCapexPerKW is 0', () => {
+    // 24 hours: demand 1000 MW, only 500 MW solar → gap requires backup
+    const data: HourlyRecord[] = Array.from({ length: 24 }, (_, i) =>
+      makeHour(`2025-01-01T${String(i).padStart(2, '0')}:00`, 1000, { solar: 500 }),
+    );
+
+    const simParams: SimulatorParams = {
+      ...DEFAULT_PARAMS,
+      replaceCoal: false,
+      replaceGas: false,
+      replaceNuclear: false,
+      replaceImport: true,
+      windScale: 1,
+      solarScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+      hydroPowerMW: 0,
+      hydroCapacityGWh: 0,
+      hydroInitialSocPct: 0,
+      hydroPumpPowerMW: 0,
+      hydroPumpEfficiency: 0.8,
+      simStartDate: null,
+      simEndDate: null,
+    };
+
+    const result = optimize({
+      costParams: { ...DEFAULT_COST_PARAMS, backupCapexPerKW: 0 },
+      bounds: {
+        windScale: [1, 1],
+        solarScale: [1, 1],
+        batteryPowerMW: [0, 0],
+        batteryCapacityMWh: [0, 0],
+        backupPowerMW: [0, 5000],
+      },
+      baseSimParams: simParams,
+      data,
+      historicalMinMWh: 0,
+    });
+
+    expect(result.backupPowerMW).toBe(0);
+    expect(result.breakdown.backupCapex).toBe(0);
+    expect(result.breakdown.backupOpex).toBe(0);
   });
 });
