@@ -1,19 +1,21 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { HourlyRecord, HydroFillingRecord, YearData } from '../types';
-import { useYearData } from './useYearData';
 
-interface MultiYearData {
+interface MultiYearResult {
   data: HourlyRecord[];
   hydroFilling: HydroFillingRecord[];
   loading: boolean;
   error: string | null;
 }
 
+const cache = new Map<number, YearData>();
+
 /** Extract year from ISO date string "YYYY-MM-DD" */
 function getYear(dateStr: string | null): number | null {
-  if (!dateStr) return null;
+  if (!dateStr || dateStr.length < 4) return null;
   const year = parseInt(dateStr.slice(0, 4), 10);
-  return isNaN(year) ? null : year;
+  if (isNaN(year) || year < 2000 || year > 2100) return null;
+  return year;
 }
 
 /** Get all years needed to cover the date range [startDate, endDate] */
@@ -21,9 +23,11 @@ function getYearsInRange(startDate: string | null, endDate: string | null): numb
   const startYear = getYear(startDate);
   const endYear = getYear(endDate);
 
-  if (startYear === null || endYear === null) {
+  if (startYear === null || endYear === null || endYear < startYear) {
     return [];
   }
+  // Sanity cap: don't try to load more than 20 years
+  if (endYear - startYear > 20) return [];
 
   const years: number[] = [];
   for (let y = startYear; y <= endYear; y++) {
@@ -32,91 +36,75 @@ function getYearsInRange(startDate: string | null, endDate: string | null): numb
   return years;
 }
 
+async function loadYear(year: number): Promise<YearData> {
+  if (cache.has(year)) return cache.get(year)!;
+  const base = import.meta.env.BASE_URL;
+  const res = await fetch(`${base}data/${year}.json`);
+  if (!res.ok) throw new Error(`Failed to load data for ${year}`);
+  const data = await res.json() as YearData;
+  cache.set(year, data);
+  return data;
+}
+
 export function useMultiYearData(
   startDate: string | null,
   endDate: string | null,
-): MultiYearData {
-  const yearsNeeded = useMemo(() => getYearsInRange(startDate, endDate), [startDate, endDate]);
-
-  // Load all required years
-  const yearDataMap = new Map<number, YearData | null>();
-  const yearErrors = new Map<number, string | null>();
-  let allLoading = false;
-
-  for (const year of yearsNeeded) {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    const { data, loading, error } = useYearData(year);
-    yearDataMap.set(year, data);
-    yearErrors.set(year, error);
-    if (loading) allLoading = true;
-  }
-
-  // Combine data across years
-  const [combined, setCombined] = useState<MultiYearData>({
+): MultiYearResult {
+  const [result, setResult] = useState<MultiYearResult>({
     data: [],
     hydroFilling: [],
     loading: true,
     error: null,
   });
 
+  // Track what's currently loaded so we don't clear it on invalid input
+  const lastValidRef = useRef(result);
+
   useEffect(() => {
-    // Check if any year failed to load
-    let hasError: string | null = null;
-    for (const [year, error] of yearErrors.entries()) {
-      if (error) {
-        hasError = `Failed to load year ${year}: ${error}`;
-        break;
-      }
-    }
+    const years = getYearsInRange(startDate, endDate);
 
-    if (hasError) {
-      setCombined({ data: [], hydroFilling: [], loading: false, error: hasError });
+    // Invalid/incomplete dates — keep showing last valid result
+    if (years.length === 0) {
       return;
     }
 
-    // Check if all years have loaded
-    if (allLoading || yearsNeeded.length === 0) {
-      setCombined({ data: [], hydroFilling: [], loading: true, error: null });
-      return;
-    }
+    let cancelled = false;
+    setResult((prev) => ({ ...prev, loading: true, error: null }));
 
-    for (const year of yearsNeeded) {
-      if (!yearDataMap.has(year) || yearDataMap.get(year) === null) {
-        setCombined({ data: [], hydroFilling: [], loading: true, error: null });
-        return;
-      }
-    }
+    Promise.all(years.map(loadYear))
+      .then((yearDatas) => {
+        if (cancelled) return;
 
-    // All years loaded successfully — combine them
-    const allHours: HourlyRecord[] = [];
-    const allHydroFilling: HydroFillingRecord[] = [];
+        const allHours: HourlyRecord[] = [];
+        const allHydroFilling: HydroFillingRecord[] = [];
 
-    for (const year of yearsNeeded) {
-      const yearData = yearDataMap.get(year);
-      if (yearData) {
-        allHours.push(...yearData.data);
-        if (yearData.hydroFilling) {
-          allHydroFilling.push(...yearData.hydroFilling);
+        for (const yearData of yearDatas) {
+          allHours.push(...yearData.data);
+          if (yearData.hydroFilling) {
+            allHydroFilling.push(...yearData.hydroFilling);
+          }
         }
-      }
-    }
 
-    // Filter by the requested date range
-    const startTime = startDate ? new Date(startDate).getTime() : -Infinity;
-    const endTime = endDate ? new Date(endDate + 'T23:59:59Z').getTime() : Infinity;
+        const newResult: MultiYearResult = {
+          data: allHours,
+          hydroFilling: allHydroFilling,
+          loading: false,
+          error: null,
+        };
+        lastValidRef.current = newResult;
+        setResult(newResult);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setResult({
+          ...lastValidRef.current,
+          loading: false,
+          error: err instanceof Error ? err.message : 'Unknown error',
+        });
+      });
 
-    const filteredHours = allHours.filter((hour) => {
-      const hourTime = new Date(hour.t).getTime();
-      return hourTime >= startTime && hourTime <= endTime;
-    });
+    return () => { cancelled = true; };
+  }, [startDate, endDate]);
 
-    setCombined({
-      data: filteredHours,
-      hydroFilling: allHydroFilling,
-      loading: false,
-      error: null,
-    });
-  }, [allLoading, yearsNeeded, yearDataMap, yearErrors, startDate, endDate]);
-
-  return combined;
+  return result;
 }
