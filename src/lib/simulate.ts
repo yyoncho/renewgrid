@@ -172,7 +172,8 @@ export function simulate(
     let soc = currentBatterySOC;
     for (let j = idx; j < endIdx; j++) {
       const p = precomputed[j]!;
-      const gap = p.demand - (p.totalGen - p.hydroDispatchableGen);
+      const hydroGen = hydroCapMWh > 0 ? p.hydroDispatchableGen : 0;
+      const gap = p.demand - (p.totalGen - hydroGen);
       if (gap > 0) {
         soc -= Math.min(gap, params.batteryPowerMW);
       } else {
@@ -191,7 +192,9 @@ export function simulate(
     const { demand, hydroDispatchableGen } = pre;
 
     // Route all dispatchable hydro into reservoir storage (100% efficient)
-    if (hydroDispatchableGen > 0) {
+    // Skip hydro displacement when hydro capacity is zero (no reservoir modelling)
+    const hydroDisplacementActive = hydroCapMWh > 0;
+    if (hydroDisplacementActive && hydroDispatchableGen > 0) {
       const hydroRoom = hydroCapMWh - hydroSOC;
       const saved = Math.min(hydroDispatchableGen, hydroRoom);
       hydroSOC += saved;
@@ -201,8 +204,9 @@ export function simulate(
       }
     }
 
-    // Gap is now computed without hydro dispatchable generation
-    let gap = demand - (pre.totalGen - hydroDispatchableGen);
+    // Gap is now computed without hydro dispatchable generation when displacement is active
+    const effectiveHydroGen = hydroDisplacementActive ? hydroDispatchableGen : 0;
+    let gap = demand - (pre.totalGen - effectiveHydroGen);
     let batteryDischarge = 0;
     let batteryChargeIn = 0;
     let hydroDispatch = 0;
@@ -216,14 +220,14 @@ export function simulate(
       // including daily recharge cycles?
       const batteryCanCover = canBatteryCoverLookAhead(idx, batterySOC);
 
-      if (batteryCanCover) {
+      if (batteryCanCover || !hydroDisplacementActive) {
         // Battery can handle upcoming deficits — use battery, preserve hydro
         const bd = Math.min(gap, params.batteryPowerMW, batterySOC);
         batteryDischarge = bd;
         batterySOC -= bd;
         gap -= bd;
 
-        if (gap > 0) {
+        if (gap > 0 && hydroDisplacementActive && hydroSOC > 0) {
           const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
           hydroDispatch = hd;
           hydroSOC -= hd;
@@ -231,10 +235,12 @@ export function simulate(
         }
       } else {
         // Battery can't cover upcoming deficits — bring in hydro
-        const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
-        hydroDispatch = hd;
-        hydroSOC -= hd;
-        gap -= hd;
+        if (hydroSOC > 0) {
+          const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
+          hydroDispatch = hd;
+          hydroSOC -= hd;
+          gap -= hd;
+        }
 
         if (gap > 0) {
           const bd = Math.min(gap, params.batteryPowerMW, batterySOC);
@@ -245,9 +251,9 @@ export function simulate(
 
         // Use spare hydro power to charge batteries for upcoming peaks
         // where hydro's power rate alone won't be enough
-        if (batteryDischarge === 0) {
+        if (batteryDischarge === 0 && hydroSOC > 0) {
           const sparePower = params.hydroPowerMW - hydroDispatch;
-          if (sparePower > 0 && hydroSOC > 0) {
+          if (sparePower > 0) {
             const batteryRoom = params.batteryCapacityMWh - batterySOC;
             const chargeRate = Math.min(
               sparePower, hydroSOC,
@@ -283,8 +289,8 @@ export function simulate(
         excess -= batteryCharge;
       }
 
-      // Pump hydro (if enabled)
-      if (excess > 0 && params.hydroPumpPowerMW > 0) {
+      // Pump hydro (if enabled and hydro displacement is active)
+      if (excess > 0 && hydroDisplacementActive && params.hydroPumpPowerMW > 0) {
         const hydroRoom = hydroCapMWh - hydroSOC;
         const pumpIn = Math.min(excess, params.hydroPumpPowerMW, hydroRoom / params.hydroPumpEfficiency);
         if (pumpIn > 0) {
