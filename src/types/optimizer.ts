@@ -46,11 +46,11 @@ export interface OptimizationBounds {
 }
 
 export const DEFAULT_BOUNDS: OptimizationBounds = {
-  windScale: [1, 50],
-  solarScale: [1, 50],
-  batteryPowerMW: [0, 50000],
-  batteryCapacityMWh: [0, 5000000],  // up to 5 TWh for weekly/monthly storage
-  backupPowerMW: [0, 10000],
+  windScale: [1, Infinity],
+  solarScale: [1, Infinity],
+  batteryPowerMW: [0, Infinity],
+  batteryCapacityMWh: [0, Infinity],
+  backupPowerMW: [0, Infinity],
 };
 
 /** Messages from main thread to worker */

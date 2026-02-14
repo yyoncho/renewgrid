@@ -63,9 +63,18 @@ export function computeTotalCost(
 // minimum gas capacity needed for zero unmet demand given those choices.
 type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
 const OPT_VARS: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
-const COARSE_STEPS = 20;    // max steps per variable in coarse sweep
 const COARSE_PASSES = 3;    // passes to handle variable coupling
+const MAX_SWEEP_STEPS = 200; // safety cap per variable per sweep
 const GSS_TOLERANCE = 0.02;
+
+// Step sizes for the coarse sweep — no upper bounds, the sweep runs
+// until LCOE stops improving.
+const STEP_SIZES: Record<OptVar, number> = {
+  windScale: 2,
+  solarScale: 2,
+  batteryPowerMW: 2000,
+  batteryCapacityMWh: 50000,
+};
 
 export interface OptimizeConfig {
   costParams: CostParams;
@@ -87,9 +96,9 @@ export interface OptimizeResult {
   breakdown: CostBreakdown;
 }
 
-/** Coarse sweep: step through a variable's range, stop when LCOE stops improving.
- *  Tolerates one non-improving step (the curve may have small bumps from
- *  curtailment before coupling with other variables resolves it). */
+/** Coarse sweep: step upward from the lower bound until LCOE stops improving.
+ *  No upper bound — the search self-limits when adding more capacity hurts.
+ *  Tolerates one non-improving step to avoid premature cutoff from bumps. */
 export function coarseSweep(
   varName: OptVar,
   current: Record<OptVar, number>,
@@ -97,9 +106,7 @@ export function coarseSweep(
   evaluate: (values: Record<OptVar, number>) => number,
 ): void {
   const lo = bounds[varName][0];
-  const hi = bounds[varName][1];
-  const step = (hi - lo) / COARSE_STEPS;
-  if (step <= 0) return;
+  const step = STEP_SIZES[varName];
 
   // Evaluate at lower bound
   current[varName] = lo;
@@ -108,8 +115,11 @@ export function coarseSweep(
   let stale = 0; // consecutive steps without improvement
 
   // Step upward, stop after 2 consecutive non-improving steps
-  for (let i = 1; i <= COARSE_STEPS; i++) {
-    const val = Math.min(lo + i * step, hi);
+  let val = lo;
+  let steps = 0;
+  while (stale < 2 && steps < MAX_SWEEP_STEPS) {
+    val += step;
+    steps++;
     current[varName] = val;
     const cost = evaluate(current);
     if (cost < bestCost) {
@@ -118,14 +128,14 @@ export function coarseSweep(
       stale = 0;
     } else {
       stale++;
-      if (stale >= 2) break;
     }
   }
 
   current[varName] = bestVal;
 }
 
-/** GSS refinement: narrow down one variable in [a, b] to tolerance. */
+/** GSS refinement: narrow down one variable in a ±1 step window around the
+ *  coarse optimum to find the precise value. */
 export function gssRefine(
   varName: OptVar,
   current: Record<OptVar, number>,
@@ -133,14 +143,11 @@ export function gssRefine(
   evaluate: (values: Record<OptVar, number>) => number,
 ): void {
   const lo = bounds[varName][0];
-  const hi = bounds[varName][1];
-  const range = hi - lo;
-  if (range <= 0) return;
+  const step = STEP_SIZES[varName];
 
-  // Refine in a window around the current best (±1 coarse step), clamped to bounds
-  const coarseStep = range / COARSE_STEPS;
-  let a = Math.max(lo, current[varName] - coarseStep);
-  let b = Math.min(hi, current[varName] + coarseStep);
+  // Refine in a window around the current best (±1 coarse step), clamped to lower bound
+  let a = Math.max(lo, current[varName] - step);
+  let b = current[varName] + step;
   const absTol = (b - a) * GSS_TOLERANCE;
 
   while (b - a > absTol) {
@@ -160,19 +167,19 @@ export function gssRefine(
     }
   }
 
-  // Check midpoint + both bounds of the refinement window
-  const candidates = [(a + b) / 2, lo, hi];
-  let bestVal = candidates[0]!;
-  current[varName] = bestVal;
+  // Check midpoint + lower bound (optimum might be exactly at the minimum)
+  const mid = (a + b) / 2;
+  current[varName] = mid;
   let bestCost = evaluate(current);
-  for (let c = 1; c < candidates.length; c++) {
-    current[varName] = candidates[c]!;
-    const cost = evaluate(current);
-    if (cost < bestCost) {
-      bestCost = cost;
-      bestVal = candidates[c]!;
-    }
+  let bestVal = mid;
+
+  current[varName] = lo;
+  const loCost = evaluate(current);
+  if (loCost < bestCost) {
+    bestCost = loCost;
+    bestVal = lo;
   }
+
   current[varName] = bestVal;
 }
 

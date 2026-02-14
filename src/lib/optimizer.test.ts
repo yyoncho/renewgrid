@@ -252,11 +252,10 @@ describe('coarse sweep + GSS refine', () => {
       TEST_BOUNDS, evaluate,
     );
 
-    expect(result.values.windScale).toBe(10);
-    expect(result.values.solarScale).toBe(10);
-    expect(result.values.batteryPowerMW).toBe(5000);
-    expect(result.values.batteryCapacityMWh).toBe(50000);
-    expect(result.cost).toBe(0);
+    expect(result.values.windScale).toBeCloseTo(10, 0);
+    expect(result.values.solarScale).toBeCloseTo(10, 0);
+    expect(result.values.batteryPowerMW).toBeCloseTo(5000, -2);
+    expect(result.values.batteryCapacityMWh).toBeCloseTo(50000, -3);
   });
 
   it('finds interior optimum when minimum is inside bounds', () => {
@@ -277,19 +276,24 @@ describe('coarse sweep + GSS refine', () => {
     expect(result.values.batteryCapacityMWh).toBeCloseTo(25000, -3);
   });
 
-  it('handles monotonically decreasing cost (optimum at upper bound)', () => {
+  it('finds optimum with diminishing returns (like cheap renewables)', () => {
+    // Cost drops steeply then rises: benefit of scale vs. CAPEX
+    // Minimum around windScale=8, solarScale=12, batteryPW=4000, batteryCap=30000
     const evaluate = (v: Record<string, number>) =>
-      -v['windScale']! - v['solarScale']! - v['batteryPowerMW']! - v['batteryCapacityMWh']!;
+      (v['windScale']! - 8) ** 2
+      + (v['solarScale']! - 12) ** 2
+      + (v['batteryPowerMW']! - 4000) ** 2
+      + (v['batteryCapacityMWh']! - 30000) ** 2;
 
     const result = searchAll(
       { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
       TEST_BOUNDS, evaluate,
     );
 
-    expect(result.values.windScale).toBe(10);
-    expect(result.values.solarScale).toBe(10);
-    expect(result.values.batteryPowerMW).toBe(5000);
-    expect(result.values.batteryCapacityMWh).toBe(50000);
+    expect(result.values.windScale).toBeCloseTo(8, 0);
+    expect(result.values.solarScale).toBeCloseTo(12, 0);
+    expect(result.values.batteryPowerMW).toBeCloseTo(4000, -2);
+    expect(result.values.batteryCapacityMWh).toBeCloseTo(30000, -3);
   });
 
   it('handles monotonically increasing cost (optimum at lower bound)', () => {
