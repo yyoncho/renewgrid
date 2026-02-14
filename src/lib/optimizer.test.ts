@@ -9,7 +9,7 @@ import type { HourlyRecord, GenerationKey } from '../types';
 import { GENERATION_KEYS } from '../types';
 
 const BASE_PARAMS: SimulatorParams = { ...DEFAULT_PARAMS };
-const ZERO_OPEX_COST = { ...DEFAULT_COST_PARAMS, solarOpexPerKWYear: 0, windOpexPerKWYear: 0 };
+const ZERO_OPEX_COST = { ...DEFAULT_COST_PARAMS, solarOpexPerKWYear: 0, windOpexPerKWYear: 0, batteryOpexPerKWhYear: 0 };
 
 describe('computeTotalCost', () => {
   it('returns zero cost when nothing is built and no unmet demand', () => {

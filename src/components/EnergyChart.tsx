@@ -585,25 +585,47 @@ function formatBillions(value: number): string {
   return value.toFixed(0);
 }
 
-function lcoeTooltip(cost: CostBreakdown, stats: SimStats, costParams: CostParams): string {
+function lcoeTooltip(cost: CostBreakdown, stats: SimStats, _costParams: CostParams, simHours: number): string {
+  const simYears = Math.max(1, simHours / 8760);
   const served = Math.max(0, stats.totalDemandMWh - stats.totalUnmetMWh);
-  const lifetimeServed = served * costParams.amortizationYears;
-  const totalCapex = cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.backupCapex;
-  const totalOpex = cost.backupOpex + cost.solarOpex + cost.windOpex + cost.vollCost;
-  const lines = [
-    `LCOE = (CAPEX + Lifetime OPEX - Revenue) / Lifetime Served Energy`,
-    ``,
-    `CAPEX: ${formatBillions(totalCapex)} EUR`,
-  ];
-  if (totalOpex > 0) lines.push(`Lifetime OPEX: ${formatBillions(totalOpex)} EUR`);
+  const totalCapex = cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.batteryPowerCapex + cost.backupCapex;
+  const totalOpex = cost.backupOpex + cost.solarOpex + cost.windOpex + cost.batteryOpex + cost.vollCost;
+  const totalRevenue = cost.exportRevenue + cost.capacityRevenue;
+  const totalGeneration = served + stats.totalCurtailedMWh;
+  const curtailPct = totalGeneration > 0 ? (stats.totalCurtailedMWh / totalGeneration * 100) : 0;
+  const servedPct = stats.totalDemandMWh > 0 ? (served / stats.totalDemandMWh * 100) : 0;
+
+  const lines: string[] = [`=== LCOE Report ===`, ``];
+
+  lines.push(`CAPEX: ${formatBillions(totalCapex)} EUR`);
+  if (cost.solarCapex > 0) lines.push(`  Solar: ${formatBillions(cost.solarCapex)}`);
+  if (cost.windCapex > 0) lines.push(`  Wind: ${formatBillions(cost.windCapex)}`);
+  if (cost.batteryCapex > 0) lines.push(`  Battery Energy: ${formatBillions(cost.batteryCapex)}`);
+  if (cost.batteryPowerCapex > 0) lines.push(`  Battery Power: ${formatBillions(cost.batteryPowerCapex)}`);
+  if (cost.backupCapex > 0) lines.push(`  Gas Turbine: ${formatBillions(cost.backupCapex)}`);
+
+  if (totalOpex > 0) {
+    lines.push(``, `Lifetime OPEX: ${formatBillions(totalOpex)} EUR`);
+    if (cost.solarOpex > 0) lines.push(`  Solar O&M: ${formatBillions(cost.solarOpex)}`);
+    if (cost.windOpex > 0) lines.push(`  Wind O&M: ${formatBillions(cost.windOpex)}`);
+    if (cost.batteryOpex > 0) lines.push(`  Battery O&M: ${formatBillions(cost.batteryOpex)}`);
+    if (cost.backupOpex > 0) lines.push(`  Backup Fuel: ${formatBillions(cost.backupOpex)} (${formatGWh(stats.totalBackupMWh / simYears)}/yr)`);
+    if (cost.vollCost > 0) lines.push(`  VOLL: ${formatBillions(cost.vollCost)}`);
+  }
+
+  if (totalRevenue > 0) {
+    lines.push(``, `Revenue: -${formatBillions(totalRevenue)} EUR`);
+    if (cost.exportRevenue > 0) lines.push(`  Export: ${formatBillions(cost.exportRevenue)}`);
+    if (cost.capacityRevenue > 0) lines.push(`  Capacity: ${formatBillions(cost.capacityRevenue)}`);
+  }
+
   lines.push(
-    `Amortization: ${costParams.amortizationYears} years`,
-    `Served: ${formatGWh(served)}/yr, ${formatGWh(lifetimeServed)} lifetime`,
     ``,
-    `LCOE = ${cost.lcoe.toFixed(1)} EUR/MWh`,
+    `Served: ${formatGWh(served / simYears)}/yr (${servedPct.toFixed(1)}%)`,
+    `LCOE: ${cost.lcoe.toFixed(1)} EUR/MWh`,
   );
   if (stats.totalCurtailedMWh > 0) {
-    lines.push(`Curtailed: ${formatGWh(stats.totalCurtailedMWh)}/yr`);
+    lines.push(`Curtailed: ${formatGWh(stats.totalCurtailedMWh / simYears)}/yr (${curtailPct.toFixed(1)}%)`);
   }
   return lines.join('\n');
 }
@@ -616,13 +638,13 @@ function CostStats({ simParams, costParams, stats, simHours }: { simParams: Simu
     simHours,
   ), [simParams, costParams, stats, simHours]);
 
-  const tooltip = useMemo(() => lcoeTooltip(cost, stats, costParams), [cost, stats, costParams]);
+  const tooltip = useMemo(() => lcoeTooltip(cost, stats, costParams, simHours), [cost, stats, costParams, simHours]);
 
   return (
     <>
       <div className="sim-stat">
         <span className="sim-stat-label">CAPEX</span>
-        <span className="sim-stat-value">{formatBillions(cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.backupCapex)} EUR</span>
+        <span className="sim-stat-value">{formatBillions(cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.batteryPowerCapex + cost.backupCapex)} EUR</span>
       </div>
       <div className="sim-stat" title={tooltip} style={{ cursor: 'help' }}>
         <span className="sim-stat-label">LCOE</span>

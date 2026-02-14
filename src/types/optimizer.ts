@@ -7,7 +7,9 @@ export interface CostParams {
   windCostPerKW: number;        // EUR/kW CAPEX for added wind
   solarOpexPerKWYear: number;   // EUR/kW/year O&M for solar
   windOpexPerKWYear: number;    // EUR/kW/year O&M for wind
-  batteryCostPerKWh: number;    // EUR/kWh CAPEX for battery storage
+  batteryCostPerKWh: number;    // EUR/kWh CAPEX for battery energy storage
+  batteryOpexPerKWhYear: number; // EUR/kWh/year O&M + replacement for battery
+  batteryPowerCostPerKW: number; // EUR/kW CAPEX for battery power electronics
   backupCapexPerKW: number;     // EUR/kW CAPEX for gas turbine capacity
   backupCostPerMWh: number;     // EUR/MWh OPEX for backup fuel
   amortizationYears: number;    // Years to amortize CAPEX against annual OPEX
@@ -20,11 +22,13 @@ export interface CostParams {
 }
 
 export const DEFAULT_COST_PARAMS: CostParams = {
-  solarCostPerKW: 400,
+  solarCostPerKW: 500,
   windCostPerKW: 1000,
   solarOpexPerKWYear: 0,
   windOpexPerKWYear: 0,
   batteryCostPerKWh: 120,
+  batteryOpexPerKWhYear: 12,
+  batteryPowerCostPerKW: 150,
   backupCapexPerKW: 500,
   backupCostPerMWh: 120,
   amortizationYears: 25,
@@ -76,6 +80,8 @@ export interface CostBreakdown {
   solarOpex: number;
   windOpex: number;
   batteryCapex: number;
+  batteryPowerCapex: number;
+  batteryOpex: number;
   backupCapex: number;
   backupOpex: number;
   exportRevenue: number;

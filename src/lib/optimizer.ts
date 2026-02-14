@@ -24,6 +24,9 @@ export function computeTotalCost(
   // Only charge CAPEX for battery capacity above the existing baseline
   const newBatteryMWh = Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh);
   const batteryCapex = newBatteryMWh * costParams.batteryCostPerKWh * 1000;
+  const batteryPowerCapex = params.batteryPowerMW * costParams.batteryPowerCostPerKW * 1000;
+  // Battery O&M (annualized over lifetime) — applied to total capacity
+  const batteryOpex = params.batteryCapacityMWh * costParams.batteryOpexPerKWhYear * 1000 * costParams.amortizationYears;
   // Gas turbine CAPEX
   const backupCapex = params.backupPowerMW * costParams.backupCapexPerKW * 1000;
   // Sim totals are for the full sim period — annualize by dividing by simYears,
@@ -36,7 +39,7 @@ export function computeTotalCost(
   const vollCost = totalUnmetMWh * costParams.vollPerMWh * annualFactor;
   // Capacity payment revenue for gas turbine availability (annualized)
   const capacityRevenue = params.backupPowerMW * costParams.capacityPaymentPerKWYear * 1000 * costParams.amortizationYears;
-  const totalCost = solarCapex + windCapex + solarOpex + windOpex + batteryCapex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue;
+  const totalCost = solarCapex + windCapex + solarOpex + windOpex + batteryCapex + batteryPowerCapex + batteryOpex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue;
   // LCOE: total lifetime cost / useful energy served (demand minus unmet)
   const annualServedMWh = Math.max(0, totalDemandMWh - totalUnmetMWh) / simYears;
   const lifetimeServedMWh = annualServedMWh * costParams.amortizationYears;
@@ -47,6 +50,8 @@ export function computeTotalCost(
     solarOpex,
     windOpex,
     batteryCapex,
+    batteryPowerCapex,
+    batteryOpex,
     backupCapex,
     backupOpex,
     exportRevenue,
@@ -109,9 +114,9 @@ function marginalLifetimeCost(
       return delta * costParams.installedWindMW *
         (costParams.windCostPerKW + costParams.windOpexPerKWYear * costParams.amortizationYears) * 1000;
     case 'batteryCapacityMWh':
-      return delta * costParams.batteryCostPerKWh * 1000;
+      return delta * (costParams.batteryCostPerKWh + costParams.batteryOpexPerKWhYear * costParams.amortizationYears) * 1000;
     case 'batteryPowerMW':
-      return 0; // no direct cost in the model
+      return delta * costParams.batteryPowerCostPerKW * 1000;
   }
 }
 

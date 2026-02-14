@@ -102,48 +102,65 @@ function formatGWh(mwh: number): string {
   return mwh.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' MWh';
 }
 
-function buildLcoeTooltip(cost: CostBreakdown, stats: SimStats, costParams: CostParams): string {
+function buildLcoeTooltip(cost: CostBreakdown, stats: SimStats, costParams: CostParams, simHours: number): string {
+  const simYears = Math.max(1, simHours / 8760);
   const served = Math.max(0, stats.totalDemandMWh - stats.totalUnmetMWh);
-  const lifetimeServed = served * costParams.amortizationYears;
-  const totalCapex = cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.backupCapex;
-  const totalOpex = cost.backupOpex + cost.solarOpex + cost.windOpex + cost.vollCost;
+  const totalCapex = cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.batteryPowerCapex + cost.backupCapex;
+  const totalOpex = cost.backupOpex + cost.solarOpex + cost.windOpex + cost.batteryOpex + cost.vollCost;
   const totalRevenue = cost.exportRevenue + cost.capacityRevenue;
-  const lines = [
-    `LCOE = (CAPEX + Lifetime OPEX - Revenue) / Lifetime Served Energy`,
+  const totalGeneration = stats.totalDemandMWh - stats.totalUnmetMWh + stats.totalCurtailedMWh;
+  const curtailPct = totalGeneration > 0 ? (stats.totalCurtailedMWh / totalGeneration * 100) : 0;
+  const servedPct = stats.totalDemandMWh > 0 ? (served / stats.totalDemandMWh * 100) : 0;
+
+  const lines: string[] = [
+    `=== LCOE Report ===`,
     ``,
-    `CAPEX: ${formatCost(totalCapex)} EUR`,
   ];
-  if (cost.solarCapex > 0) lines.push(`  Solar: ${formatCost(cost.solarCapex)} EUR`);
-  if (cost.windCapex > 0) lines.push(`  Wind: ${formatCost(cost.windCapex)} EUR`);
-  if (cost.batteryCapex > 0) lines.push(`  Battery: ${formatCost(cost.batteryCapex)} EUR`);
-  if (cost.backupCapex > 0) lines.push(`  Gas turbine: ${formatCost(cost.backupCapex)} EUR`);
+
+  // CAPEX section
+  lines.push(`CAPEX (one-time):`);
+  if (cost.solarCapex > 0) lines.push(`  Solar:           EUR ${formatCost(cost.solarCapex)}`);
+  if (cost.windCapex > 0) lines.push(`  Wind:            EUR ${formatCost(cost.windCapex)}`);
+  if (cost.batteryCapex > 0) lines.push(`  Battery Energy:  EUR ${formatCost(cost.batteryCapex)}`);
+  if (cost.batteryPowerCapex > 0) lines.push(`  Battery Power:   EUR ${formatCost(cost.batteryPowerCapex)}`);
+  if (cost.backupCapex > 0) lines.push(`  Gas Turbine:     EUR ${formatCost(cost.backupCapex)}`);
+  lines.push(`  Total CAPEX:     EUR ${formatCost(totalCapex)}`);
+
+  // OPEX section
+  const annualBackupFuel = stats.totalBackupMWh / simYears;
+  const annualCurtailed = stats.totalCurtailedMWh / simYears;
+
   if (totalOpex > 0) {
-    lines.push(``, `Lifetime OPEX: ${formatCost(totalOpex)} EUR`);
-    if (cost.backupOpex > 0) lines.push(`  Backup fuel: ${formatCost(cost.backupOpex)} EUR`);
-    if (cost.solarOpex > 0) lines.push(`  Solar O&M: ${formatCost(cost.solarOpex)} EUR`);
-    if (cost.windOpex > 0) lines.push(`  Wind O&M: ${formatCost(cost.windOpex)} EUR`);
-    if (cost.vollCost > 0) lines.push(`  VOLL penalty: ${formatCost(cost.vollCost)} EUR`);
+    lines.push(``);
+    lines.push(`Annual OPEX (x${costParams.amortizationYears} years):`);
+    if (cost.solarOpex > 0) lines.push(`  Solar O&M:       EUR ${formatCost(cost.solarOpex / costParams.amortizationYears)}/yr`);
+    if (cost.windOpex > 0) lines.push(`  Wind O&M:        EUR ${formatCost(cost.windOpex / costParams.amortizationYears)}/yr`);
+    if (cost.batteryOpex > 0) lines.push(`  Battery O&M:     EUR ${formatCost(cost.batteryOpex / costParams.amortizationYears)}/yr`);
+    if (cost.backupOpex > 0) lines.push(`  Backup Fuel:     EUR ${formatCost(cost.backupOpex / costParams.amortizationYears)}/yr (${formatGWh(annualBackupFuel)} @ ${costParams.backupCostPerMWh} EUR/MWh)`);
+    if (cost.vollCost > 0) lines.push(`  VOLL Penalty:    EUR ${formatCost(cost.vollCost / costParams.amortizationYears)}/yr`);
+    lines.push(`  Total Lifetime:  EUR ${formatCost(totalOpex)}`);
   }
+
+  // Revenue section
   if (totalRevenue > 0) {
-    lines.push(``, `Revenue: -${formatCost(totalRevenue)} EUR`);
-    if (cost.exportRevenue > 0) lines.push(`  Export: ${formatCost(cost.exportRevenue)} EUR`);
-    if (cost.capacityRevenue > 0) lines.push(`  Capacity payments: ${formatCost(cost.capacityRevenue)} EUR`);
+    lines.push(``);
+    lines.push(`Revenue (x${costParams.amortizationYears} years):`);
+    if (cost.exportRevenue > 0) lines.push(`  Export:          EUR ${formatCost(cost.exportRevenue / costParams.amortizationYears)}/yr (${formatGWh(annualCurtailed)} @ ${costParams.exportPricePerMWh} EUR/MWh)`);
+    if (cost.capacityRevenue > 0) lines.push(`  Capacity Pay:    EUR ${formatCost(cost.capacityRevenue / costParams.amortizationYears)}/yr`);
+    lines.push(`  Total Lifetime:  EUR ${formatCost(totalRevenue)}`);
   }
-  lines.push(
-    ``,
-    `Amortization: ${costParams.amortizationYears} years`,
-    `Annual demand served: ${formatGWh(served)}`,
-    `Lifetime served: ${formatGWh(lifetimeServed)}`,
-    ``,
-    `Total: ${formatCost(cost.totalCost)} EUR / ${formatGWh(lifetimeServed)}`,
-    `LCOE = ${cost.lcoe.toFixed(1)} EUR/MWh`,
-  );
+
+  // Summary
+  lines.push(``);
+  lines.push(`Summary:`);
+  lines.push(`  Total Lifetime Cost: EUR ${formatCost(cost.totalCost)}`);
+  lines.push(`  Demand:          ${formatGWh(stats.totalDemandMWh / simYears)}/yr`);
+  lines.push(`  Served:          ${formatGWh(served / simYears)}/yr (${servedPct.toFixed(1)}%)`);
   if (stats.totalCurtailedMWh > 0) {
-    lines.push(``, `Curtailed: ${formatGWh(stats.totalCurtailedMWh)}/yr (wasted generation raises effective cost)`);
+    lines.push(`  Curtailed:       ${formatGWh(stats.totalCurtailedMWh / simYears)}/yr (${curtailPct.toFixed(1)}% of generation)`);
   }
-  if (stats.totalUnmetMWh > 0) {
-    lines.push(``, `Unmet: ${formatGWh(stats.totalUnmetMWh)}/yr (reduces served energy, raises LCOE)`);
-  }
+  lines.push(`  LCOE:            ${cost.lcoe.toFixed(1)} EUR/MWh`);
+
   return lines.join('\n');
 }
 
@@ -155,6 +172,9 @@ function CostBreakdownDisplay({ breakdown, params, costParams }: { breakdown: Co
       capacity: params && costParams ? `${formatGW(params.windScale * costParams.installedWindMW)}` : undefined },
     { label: 'Battery CAPEX', value: breakdown.batteryCapex,
       capacity: params && costParams ? `${formatGWh(Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh))} new` : undefined },
+    { label: 'Battery Power CAPEX', value: breakdown.batteryPowerCapex,
+      capacity: params ? `${formatGW(params.batteryPowerMW)}` : undefined },
+    { label: 'Battery O&M', value: breakdown.batteryOpex },
     { label: 'Gas Turbine CAPEX', value: breakdown.backupCapex,
       capacity: params ? `${formatGW(params.backupPowerMW)}` : undefined },
     { label: 'Export Revenue', value: -breakdown.exportRevenue },
@@ -203,7 +223,7 @@ export function SimulatorPanel({
 
   const lcoeTooltip = useMemo(() => {
     if (!systemCost || !simResult) return '';
-    return buildLcoeTooltip(systemCost, simResult.stats, costParams);
+    return buildLcoeTooltip(systemCost, simResult.stats, costParams, simResult.hours.length);
   }, [systemCost, simResult, costParams]);
 
   const update = useCallback(
@@ -459,6 +479,22 @@ export function SimulatorPanel({
               step={10}
             />
             <NumberInput
+              label="Battery O&M"
+              value={costParams.batteryOpexPerKWhYear}
+              unit="EUR/kWh/yr"
+              onChange={(v) => updateCost({ batteryOpexPerKWhYear: v })}
+              min={0}
+              step={1}
+            />
+            <NumberInput
+              label="Battery Power CAPEX"
+              value={costParams.batteryPowerCostPerKW}
+              unit="EUR/kW"
+              onChange={(v) => updateCost({ batteryPowerCostPerKW: v })}
+              min={0}
+              step={10}
+            />
+            <NumberInput
               label="Gas Turbine CAPEX"
               value={costParams.backupCapexPerKW}
               unit="EUR/kW"
@@ -536,7 +572,7 @@ export function SimulatorPanel({
 
         {systemCost && (
           <div className="sim-system-cost">
-            <div className="sim-optimizer-total">CAPEX: EUR {formatCost(systemCost.solarCapex + systemCost.windCapex + systemCost.batteryCapex + systemCost.backupCapex)}</div>
+            <div className="sim-optimizer-total">CAPEX: EUR {formatCost(systemCost.solarCapex + systemCost.windCapex + systemCost.batteryCapex + systemCost.batteryPowerCapex + systemCost.backupCapex)}</div>
             {systemCost.lcoe > 0 && (
               <div className="sim-optimizer-total" title={lcoeTooltip} style={{ cursor: 'help' }}>LCOE: {systemCost.lcoe.toFixed(1)} EUR/MWh</div>
             )}
@@ -579,7 +615,7 @@ export function SimulatorPanel({
               <div>Solar: {optimizerResult.solarScale}x</div>
               <div>Battery: {optimizerResult.batteryPowerMW.toLocaleString()} MW / {optimizerResult.batteryCapacityMWh.toLocaleString()} MWh</div>
               <div>Backup: {optimizerResult.backupPowerMW.toLocaleString()} MW</div>
-              <div className="sim-optimizer-total">CAPEX: EUR {formatCost(optimizerResult.breakdown.solarCapex + optimizerResult.breakdown.windCapex + optimizerResult.breakdown.batteryCapex + optimizerResult.breakdown.backupCapex)}</div>
+              <div className="sim-optimizer-total">CAPEX: EUR {formatCost(optimizerResult.breakdown.solarCapex + optimizerResult.breakdown.windCapex + optimizerResult.breakdown.batteryCapex + optimizerResult.breakdown.batteryPowerCapex + optimizerResult.breakdown.backupCapex)}</div>
               {optimizerResult.breakdown.lcoe > 0 && (
                 <div className="sim-optimizer-total">LCOE: {optimizerResult.breakdown.lcoe.toFixed(1)} EUR/MWh</div>
               )}
