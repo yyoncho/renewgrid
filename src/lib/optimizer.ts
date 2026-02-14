@@ -143,18 +143,23 @@ export function sweepVariable(
     }
 
     // Cutoff 1: Physical ceiling - achieved 100% renewable (zero backup)
-    if (result.backupMWh === 0) break;
+    if (result.backupMWh === 0) {
+      console.log(`[${varName}] Physical ceiling at ${nextVal.toFixed(2)}`);
+      break;
+    }
 
-    // Cutoff 2: Economic ceiling - marginal CAPEX exceeds marginal fuel savings
+    // Cutoff 2: Economic ceiling - stop when we're not saving ANY fuel
+    // (Allow steps that don't fully pay for themselves, as long as they reduce backup)
     const fuelSaved = Math.max(0, prevBackupMWh - result.backupMWh);
-    const marginalCapex = calculateMarginalCapex(varName, val, nextVal, costParams);
-    const marginalFuelSavings = fuelSaved * costParams.backupCostPerMWh * costParams.amortizationYears / simYears;
-    // If we're not saving fuel and CAPEX is positive, no point continuing
-    if (marginalCapex > marginalFuelSavings) break;
+    if (fuelSaved === 0) {
+      console.log(`[${varName}] No fuel saved at ${nextVal.toFixed(2)}, stopping`);
+      break;
+    }
 
     val = nextVal;
     prevBackupMWh = result.backupMWh;
   }
+  console.log(`[${varName}] Best: ${bestVal.toFixed(2)}, LCOE=${bestLcoe.toFixed(1)}`);
 
   current[varName] = bestVal;
 }
@@ -282,9 +287,8 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     return { lcoe: r.lcoe, backupMWh: r.stats.totalBackupMWh };
   }
 
-  // Sweep each variable independently with geometric growth, scanning all
-  // candidates within the economic ceiling.  Multiple passes handle coupling
-  // (optimal battery depends on solar/wind and vice versa).
+  // Interleaved greedy search: try one step in each variable round-robin
+  // until no variable improves. This handles coupled variables naturally.
   const current: Record<OptVar, number> = {
     windScale: bounds.windScale[0],
     solarScale: bounds.solarScale[0],
@@ -292,22 +296,48 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     batteryCapacityMWh: bounds.batteryCapacityMWh[0],
   };
 
-  for (let pass = 0; pass < SWEEP_PASSES; pass++) {
-    // Sweep wind and solar first
-    sweepVariable('windScale', current, bounds.windScale[0], evaluate, costParams, pre.length);
-    sweepVariable('solarScale', current, bounds.solarScale[0], evaluate, costParams, pre.length);
+  let bestLcoe = evaluate(current).lcoe;
+  const vars: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
+  const simYears = Math.max(1, pre.length / 8760);
 
-    // Battery power and capacity are coupled — neither has value without
-    // the other.  On the first pass, seed both to break the deadlock so
-    // each sweep sees the other at a non-zero value.
-    if (pass === 0 && current.batteryPowerMW === 0 && current.batteryCapacityMWh === 0) {
-      current.batteryPowerMW = SEED.batteryPowerMW!;
-      current.batteryCapacityMWh = SEED.batteryCapacityMWh!;
+  for (let iteration = 0; iteration < 1000; iteration++) {
+    let anyProgress = false;
+    const prevResult = evaluate(current);
+
+    // Try ONE step in each variable (round-robin)
+    for (const varName of vars) {
+      const originalVal = current[varName];
+      // For zero-start variables, use seed as first step
+      const nextVal = originalVal > 0 ? originalVal * GROWTH_RATE : (SEED[varName] ?? 1);
+
+      // Try next value
+      current[varName] = nextVal;
+      const result = evaluate(current);
+
+      // Keep if: (1) LCOE improves, OR (2) fuel savings justify the marginal CAPEX
+      const lcoeImproves = result.lcoe < bestLcoe;
+      const fuelSaved = Math.max(0, prevResult.backupMWh - result.backupMWh);
+      const marginalCapex = calculateMarginalCapex(varName, originalVal, nextVal, costParams);
+      const marginalFuelSavings = fuelSaved * costParams.backupCostPerMWh * costParams.amortizationYears / simYears;
+      const economicallyJustified = marginalFuelSavings > marginalCapex;
+
+      if (lcoeImproves || economicallyJustified) {
+        if (lcoeImproves) bestLcoe = result.lcoe;
+        anyProgress = true;
+        // Keep this change and continue with other variables
+      } else {
+        current[varName] = originalVal; // revert this variable
+      }
+
+      // Stop if hit physical ceiling
+      if (result.backupMWh === 0) break;
     }
-    sweepVariable('batteryPowerMW', current, bounds.batteryPowerMW[0], evaluate, costParams, pre.length);
-    sweepVariable('batteryCapacityMWh', current, bounds.batteryCapacityMWh[0], evaluate, costParams, pre.length);
 
-    onProgress?.(pass + 1, SWEEP_PASSES, evaluate(current).lcoe, current);
+    if (!anyProgress) break;
+
+    if (iteration % 10 === 0) {
+      onProgress?.(iteration, 1000, bestLcoe, current);
+    }
   }
 
   const final = deriveBackupAndCostFast(current, pre, baseSimParams, costParams, backupCap);

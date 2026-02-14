@@ -81,6 +81,10 @@ describe('Optimizer integration tests with real data', () => {
     expect(isFinite(result.totalCost)).toBe(true);
 
     // Log result for inspection
+    // Check what % comes from backup
+    const optSim = simulate(yearData.data, { ...simParams, ...result }, yearData.hydroFilling, hydroStats.minFillingMWh);
+    const backupPct = (optSim.stats.totalBackupMWh / optSim.stats.totalRenewableDemandMWh) * 100;
+
     console.log('Optimization result for 2025 with nuclear replacement:');
     console.log(`  Wind scale: ${result.windScale}×`);
     console.log(`  Solar scale: ${result.solarScale}×`);
@@ -88,6 +92,7 @@ describe('Optimizer integration tests with real data', () => {
     console.log(`  Backup: ${result.backupPowerMW} MW`);
     console.log(`  LCOE: ${result.breakdown.lcoe.toFixed(1)} EUR/MWh`);
     console.log(`  Total cost: ${(result.totalCost / 1e9).toFixed(2)}B EUR`);
+    console.log(`  >>> ${backupPct.toFixed(1)}% of renewable demand met by backup fuel <<<`);
   }, 30000); // 30 second timeout for this heavy test
 
   it('finds optimal configuration for 2025 replacing all fossil fuels', async () => {
@@ -116,6 +121,7 @@ describe('Optimizer integration tests with real data', () => {
       totalRenewableDemandMWh: baselineSim.stats.totalRenewableDemandMWh.toFixed(0),
     });
 
+    let iterationCount = 0;
     const result = optimize({
       costParams: DEFAULT_COST_PARAMS,
       bounds: DEFAULT_BOUNDS,
@@ -123,7 +129,12 @@ describe('Optimizer integration tests with real data', () => {
       data: yearData.data,
       hydroFilling: yearData.hydroFilling,
       historicalMinMWh: hydroStats.minFillingMWh,
+      onProgress: (iteration, total, bestCost, bestValues) => {
+        iterationCount++;
+        console.log(`Iteration ${iteration}/${total}: LCOE=${bestCost.toFixed(1)}, wind=${bestValues?.windScale.toFixed(1)}, solar=${bestValues?.solarScale.toFixed(1)}, battery=${bestValues?.batteryPowerMW}/${bestValues?.batteryCapacityMWh}`);
+      },
     });
+    console.log(`Total iterations: ${iterationCount}`);
 
     console.log('Optimization result:', {
       windScale: result.windScale,
