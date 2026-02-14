@@ -65,7 +65,6 @@ export function computeTotalCost(
 // Optimizer searches over renewables + battery; backup is derived as the
 // minimum gas capacity needed for zero unmet demand given those choices.
 type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
-const OPT_VARS: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
 const SWEEP_PASSES = 3;       // passes to handle variable coupling
 const MAX_SWEEP_STEPS = 200;  // safety cap per variable per sweep
 const GROWTH_RATE = 1.1;      // 10% geometric growth per step
@@ -255,9 +254,20 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
   };
 
   for (let pass = 0; pass < SWEEP_PASSES; pass++) {
-    for (const varName of OPT_VARS) {
-      sweepVariable(varName, current, bounds[varName][0], evaluate, costParams, pre.length);
+    // Sweep wind and solar first
+    sweepVariable('windScale', current, bounds.windScale[0], evaluate, costParams, pre.length);
+    sweepVariable('solarScale', current, bounds.solarScale[0], evaluate, costParams, pre.length);
+
+    // Battery power and capacity are coupled — neither has value without
+    // the other.  On the first pass, seed both to break the deadlock so
+    // each sweep sees the other at a non-zero value.
+    if (pass === 0 && current.batteryPowerMW === 0 && current.batteryCapacityMWh === 0) {
+      current.batteryPowerMW = SEED.batteryPowerMW!;
+      current.batteryCapacityMWh = SEED.batteryCapacityMWh!;
     }
+    sweepVariable('batteryPowerMW', current, bounds.batteryPowerMW[0], evaluate, costParams, pre.length);
+    sweepVariable('batteryCapacityMWh', current, bounds.batteryCapacityMWh[0], evaluate, costParams, pre.length);
+
     onProgress?.(pass + 1, SWEEP_PASSES, evaluate(current).lcoe, current);
   }
 
