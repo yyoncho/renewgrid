@@ -78,7 +78,6 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
                 <tr>
                   <th>Technology</th>
                   <th>CAPEX × CRF</th>
-                  <th>O&M</th>
                   <th>Capacity Factor</th>
                   <th>LCOE (EUR/MWh)</th>
                 </tr>
@@ -87,14 +86,12 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
                 <tr>
                   <td>Solar</td>
                   <td>{formatNum(costParams.solarCostPerKW * crf)}</td>
-                  <td>{formatNum(costParams.solarOpexPerKWYear)}</td>
                   <td>{formatNum(solarCF * 100, 0)}%</td>
                   <td className="lcoe-value">{formatNum(solarStandaloneLCOE)}</td>
                 </tr>
                 <tr>
                   <td>Wind</td>
                   <td>{formatNum(costParams.windCostPerKW * crf)}</td>
-                  <td>{formatNum(costParams.windOpexPerKWYear)}</td>
                   <td>{formatNum(windCF * 100, 0)}%</td>
                   <td className="lcoe-value">{formatNum(windStandaloneLCOE)}</td>
                 </tr>
