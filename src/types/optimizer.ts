@@ -25,8 +25,8 @@ export interface CostParams {
 export const DEFAULT_COST_PARAMS: CostParams = {
   solarCostPerKW: 500,
   windCostPerKW: 1000,
-  solarOpexPerKWYear: 0,
-  windOpexPerKWYear: 0,
+  solarOpexPerKWYear: 10,   // ~2% of CAPEX per year
+  windOpexPerKWYear: 30,    // ~3% of CAPEX per year
   batteryCostPerKWh: 120,
   batteryOpexPerKWhYear: 2.5,
   batteryPowerCostPerKW: 150,
