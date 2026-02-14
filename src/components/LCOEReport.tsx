@@ -40,7 +40,6 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
   const windContribution = lifetimeServed > 0 ? (cost.windCapex + cost.windOpex) / lifetimeServed : 0;
   const batteryContribution = lifetimeServed > 0 ? (cost.batteryCapex + cost.batteryPowerCapex + cost.batteryOpex) / lifetimeServed : 0;
   const backupContribution = lifetimeServed > 0 ? (cost.backupCapex + cost.backupOpex) / lifetimeServed : 0;
-  const vollContribution = lifetimeServed > 0 ? cost.vollCost / lifetimeServed : 0;
   const exportCredit = lifetimeServed > 0 ? cost.exportRevenue / lifetimeServed : 0;
   const capacityCredit = lifetimeServed > 0 ? cost.capacityRevenue / lifetimeServed : 0;
 
@@ -118,7 +117,6 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
               {windContribution > 0 && <> + Wind Contribution</>}
               {batteryContribution > 0 && <> + Battery Contribution</>}
               {backupContribution > 0 && <> + Backup Contribution</>}
-              {vollContribution > 0 && <> + VOLL Penalty</>}
               {exportCredit > 0 && <> - Export Revenue</>}
               {capacityCredit > 0 && <> - Capacity Payments</>}
               <br />
@@ -126,7 +124,6 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
               {windContribution > 0 && <> + {formatNum(windContribution)}</>}
               {batteryContribution > 0 && <> + {formatNum(batteryContribution)}</>}
               {backupContribution > 0 && <> + {formatNum(backupContribution)}</>}
-              {vollContribution > 0 && <> + {formatNum(vollContribution)}</>}
               {exportCredit > 0 && <> - {formatNum(exportCredit)}</>}
               {capacityCredit > 0 && <> - {formatNum(capacityCredit)}</>}
               <br />     = <strong>{formatNum(cost.lcoe)} EUR/MWh</strong>
@@ -299,14 +296,6 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
                     <td>{formatBig(cost.backupCapex + cost.backupOpex)}</td>
                   </tr>
                 )}
-                {cost.vollCost > 0 && (
-                  <tr>
-                    <td>VOLL penalty</td>
-                    <td>—</td>
-                    <td>{formatBig(cost.vollCost)}</td>
-                    <td>{formatBig(cost.vollCost)}</td>
-                  </tr>
-                )}
                 {(cost.exportRevenue > 0 || cost.capacityRevenue > 0) && (
                   <tr className="lcoe-credit">
                     <td>Revenue</td>
@@ -318,7 +307,7 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
                 <tr className="lcoe-total">
                   <td><strong>Total System Cost</strong></td>
                   <td><strong>{formatBig(cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.batteryPowerCapex + cost.backupCapex)}</strong></td>
-                  <td><strong>{formatBig(cost.solarOpex + cost.windOpex + cost.batteryOpex + cost.backupOpex + cost.vollCost - cost.exportRevenue - cost.capacityRevenue)}</strong></td>
+                  <td><strong>{formatBig(cost.solarOpex + cost.windOpex + cost.batteryOpex + cost.backupOpex - cost.exportRevenue - cost.capacityRevenue)}</strong></td>
                   <td><strong>{formatBig(cost.totalCost)}</strong></td>
                 </tr>
               </tbody>
@@ -353,15 +342,9 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
                     <td>{formatBig(cost.backupOpex)} EUR ({formatBig(cost.backupOpex / costParams.amortizationYears)}/yr, {formatNum(stats.totalBackupMWh / simYears / 1000)} GWh/yr @ {costParams.backupCostPerMWh} EUR/MWh)</td>
                   </tr>
                 )}
-                {cost.vollCost > 0 && (
-                  <tr>
-                    <td>VOLL penalty</td>
-                    <td>{formatBig(cost.vollCost)} EUR</td>
-                  </tr>
-                )}
                 <tr className="lcoe-total">
                   <td><strong>Total OPEX</strong></td>
-                  <td><strong>{formatBig(cost.solarOpex + cost.windOpex + cost.batteryOpex + cost.backupOpex + cost.vollCost)} EUR</strong></td>
+                  <td><strong>{formatBig(cost.solarOpex + cost.windOpex + cost.batteryOpex + cost.backupOpex)} EUR</strong></td>
                 </tr>
               </tbody>
             </table>

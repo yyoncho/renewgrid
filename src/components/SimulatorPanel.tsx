@@ -482,14 +482,6 @@ export function SimulatorPanel({
               step={5}
             />
             <NumberInput
-              label="VOLL Penalty"
-              value={costParams.vollPerMWh}
-              unit="EUR/MWh"
-              onChange={(v) => updateCost({ vollPerMWh: v })}
-              min={0}
-              step={1000}
-            />
-            <NumberInput
               label="Capacity Payment"
               value={costParams.capacityPaymentPerKWYear}
               unit="EUR/kW/yr"

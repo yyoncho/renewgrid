@@ -24,35 +24,6 @@ describe('computeTotalCost', () => {
     expect(cost.totalCost).toBe(0);
   });
 
-  it('includes VOLL penalty for unmet demand', () => {
-    const params: SimulatorParams = {
-      ...BASE_PARAMS,
-      solarScale: 1,
-      windScale: 1,
-      batteryPowerMW: 0,
-      batteryCapacityMWh: 0,
-      backupPowerMW: 0,
-    };
-    const costParams = { ...ZERO_OPEX_COST, vollPerMWh: 10000 };
-    const cost = computeTotalCost(params, costParams, 0, 0, 100);
-    expect(cost.vollCost).toBe(100 * 10000 * costParams.amortizationYears);
-    expect(cost.totalCost).toBe(cost.vollCost);
-  });
-
-  it('VOLL penalty makes unmet demand very expensive', () => {
-    const params: SimulatorParams = {
-      ...BASE_PARAMS,
-      solarScale: 1,
-      windScale: 1,
-      batteryPowerMW: 0,
-      batteryCapacityMWh: 0,
-      backupPowerMW: 0,
-    };
-    const costParams = { ...DEFAULT_COST_PARAMS, vollPerMWh: 10000 };
-    const withUnmet = computeTotalCost(params, costParams, 0, 0, 1000);
-    // 1000 MWh * 10000 EUR/MWh * 25 years = 250M EUR
-    expect(withUnmet.vollCost).toBe(250_000_000);
-  });
 
   it('capacity payments offset gas turbine CAPEX', () => {
     const params: SimulatorParams = {
@@ -483,7 +454,6 @@ describe('optimizer LCOE minimization', () => {
       costParams: {
         ...DEFAULT_COST_PARAMS,
         backupCostPerMWh: 50_000_000, // Absurdly expensive fuel
-        vollPerMWh: 10_000, // Much cheaper to have unmet demand
       },
       bounds: {
         windScale: [1, 10],
@@ -500,11 +470,9 @@ describe('optimizer LCOE minimization', () => {
     // Should choose zero backup when fuel is absurdly expensive
     expect(result.backupPowerMW).toBe(0);
     expect(result.breakdown.backupOpex).toBe(0);
-    // With VOLL penalty accepted instead of absurd backup fuel cost
-    expect(result.breakdown.vollCost).toBeGreaterThan(0);
   });
 
-  it('achieves 100% renewable when backup is expensive and VOLL disabled', () => {
+  it('achieves 100% renewable when backup is expensive', () => {
     // Scenario: demand 1000 MW constant, wind+solar perfectly balanced
     // Total generation can exactly meet demand with some scaling and batteries
     const data: HourlyRecord[] = Array.from({ length: 24 }, (_, i) => {
@@ -540,7 +508,6 @@ describe('optimizer LCOE minimization', () => {
       costParams: {
         ...DEFAULT_COST_PARAMS,
         backupCostPerMWh: 1_000_000, // Very expensive backup - don't use it
-        vollPerMWh: 0, // VOLL disabled - no penalty for unmet demand
       },
       bounds: {
         windScale: [1, 5],
@@ -554,14 +521,13 @@ describe('optimizer LCOE minimization', () => {
       historicalMinMWh: 0,
     });
 
-    // With VOLL=0 and expensive backup, should achieve 100% BWS (no backup)
+    // With expensive backup, should achieve 100% BWS (no backup)
     expect(result.backupPowerMW).toBe(0);
     expect(result.breakdown.backupOpex).toBe(0);
     // May or may not achieve zero unmet demand - optimizer only cares about backup fuel savings
-    // If unmet=0 is achieved, it's because it was economical to do so, not because of VOLL
   });
 
-  it('uses backup when fuel cost is less than VOLL', () => {
+  it('uses backup when fuel is cheap', () => {
     const data: HourlyRecord[] = Array.from({ length: 24 }, (_, i) =>
       makeHour(`2025-01-01T${String(i).padStart(2, '0')}:00`, 1000, { solar: 500 }),
     );
@@ -590,7 +556,6 @@ describe('optimizer LCOE minimization', () => {
       costParams: {
         ...DEFAULT_COST_PARAMS,
         backupCostPerMWh: 100, // Cheap fuel
-        vollPerMWh: 10_000, // Expensive to have unmet demand
       },
       bounds: {
         windScale: [1, 1],
@@ -604,10 +569,9 @@ describe('optimizer LCOE minimization', () => {
       historicalMinMWh: 0,
     });
 
-    // Should use backup because it's cheaper than VOLL
+    // Should use backup when fuel is cheap
     expect(result.backupPowerMW).toBeGreaterThan(0);
     expect(result.breakdown.backupOpex).toBeGreaterThan(0);
-    expect(result.breakdown.vollCost).toBe(0); // No unmet demand
   });
 });
 

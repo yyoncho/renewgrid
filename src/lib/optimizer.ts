@@ -42,11 +42,9 @@ export function computeTotalCost(
   const backupOpex = totalBackupMWh * costParams.backupCostPerMWh * annualFactor;
   // Export revenue offsets cost (annualized)
   const exportRevenue = totalCurtailedMWh * costParams.exportPricePerMWh * annualFactor;
-  // VOLL penalty for unmet demand (annualized)
-  const vollCost = totalUnmetMWh * costParams.vollPerMWh * annualFactor;
   // Capacity payment revenue for gas turbine availability (annualized)
   const capacityRevenue = params.backupPowerMW * costParams.capacityPaymentPerKWYear * 1000 * costParams.amortizationYears;
-  const totalCost = solarCapex + windCapex + solarOpex + windOpex + batteryCapex + batteryPowerCapex + batteryOpex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue;
+  const totalCost = solarCapex + windCapex + solarOpex + windOpex + batteryCapex + batteryPowerCapex + batteryOpex + backupCapex + backupOpex - exportRevenue - capacityRevenue;
   // LCOE: total lifetime cost / useful energy served (renewable demand minus unmet)
   const annualServedMWh = Math.max(0, totalRenewableDemandMWh - totalUnmetMWh) / simYears;
   const lifetimeServedMWh = annualServedMWh * costParams.amortizationYears;
@@ -62,7 +60,6 @@ export function computeTotalCost(
     backupCapex,
     backupOpex,
     exportRevenue,
-    vollCost,
     capacityRevenue,
     totalCost,
     lcoe,
