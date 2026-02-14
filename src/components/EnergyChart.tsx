@@ -6,8 +6,8 @@ import type { HourlyRecord } from '../types';
 import { GENERATION_KEYS, GENERATION_COLORS, GENERATION_LABELS } from '../types';
 import type { SimulatorParams } from '../types/simulator';
 import type { SimHour, SimStats } from '../lib/simulate';
-import type { CostParams, CostBreakdown } from '../types/optimizer';
-import { computeTotalCost } from '../lib/optimizer';
+import type { CostParams } from '../types/optimizer';
+import { LCOEReport } from './LCOEReport';
 
 const Plot = createPlotlyComponent(Plotly);
 
@@ -577,65 +577,24 @@ function SimStatsBar({ stats, totalHours, year, simParams, costParams, onChartVi
   );
 }
 
-function formatBillions(value: number): string {
-  const abs = Math.abs(value);
-  if (abs >= 1e9) return (value / 1e9).toFixed(1) + 'B';
-  if (abs >= 1e6) return (value / 1e6).toFixed(1) + 'M';
-  if (abs >= 1e3) return (value / 1e3).toFixed(0) + 'K';
-  return value.toFixed(0);
-}
-
-function lcoeTooltip(cost: CostBreakdown, stats: SimStats, costParams: CostParams, simHours: number): string {
-  const simYears = Math.max(1, simHours / 8760);
-  const served = Math.max(0, stats.totalDemandMWh - stats.totalUnmetMWh);
-  const lifetimeServed = (served / simYears) * costParams.amortizationYears;
-  const totalGeneration = served + stats.totalCurtailedMWh;
-  const curtailPct = totalGeneration > 0 ? (stats.totalCurtailedMWh / totalGeneration * 100) : 0;
-  const lcoePart = (v: number) => lifetimeServed > 0 ? (v / lifetimeServed).toFixed(1) : '0';
-
-  const solarTotal = cost.solarCapex + cost.solarOpex;
-  const windTotal = cost.windCapex + cost.windOpex;
-  const batteryTotal = cost.batteryCapex + cost.batteryPowerCapex + cost.batteryOpex;
-  const backupTotal = cost.backupCapex + cost.backupOpex;
-
-  const lines: string[] = [`=== LCOE Breakdown (EUR/MWh) ===`, ``];
-
-  if (solarTotal > 0) lines.push(`Solar:          ${lcoePart(solarTotal)}`);
-  if (windTotal > 0) lines.push(`Wind:           ${lcoePart(windTotal)}`);
-  if (batteryTotal > 0) lines.push(`Battery:        ${lcoePart(batteryTotal)}`);
-  if (backupTotal > 0) lines.push(`Backup:         ${lcoePart(backupTotal)} (${formatGWh(stats.totalBackupMWh / simYears)}/yr fuel)`);
-  if (cost.vollCost > 0) lines.push(`VOLL:           ${lcoePart(cost.vollCost)}`);
-  if (cost.exportRevenue > 0) lines.push(`Export:        -${lcoePart(cost.exportRevenue)}`);
-  if (cost.capacityRevenue > 0) lines.push(`Capacity pay:  -${lcoePart(cost.capacityRevenue)}`);
-
-  lines.push(``, `LCOE:           ${cost.lcoe.toFixed(1)} EUR/MWh`);
-  lines.push(`Served:         ${formatGWh(served / simYears)}/yr`);
-  if (stats.totalCurtailedMWh > 0) {
-    lines.push(`Curtailed:      ${formatGWh(stats.totalCurtailedMWh / simYears)}/yr (${curtailPct.toFixed(1)}%)`);
-  }
-  return lines.join('\n');
-}
-
 function CostStats({ simParams, costParams, stats, simHours }: { simParams: SimulatorParams; costParams: CostParams; stats: SimStats; simHours: number }) {
-  const cost = useMemo(() => computeTotalCost(
-    simParams, costParams,
-    stats.totalBackupMWh, stats.totalCurtailedMWh,
-    stats.totalUnmetMWh, stats.totalDemandMWh,
-    simHours,
-  ), [simParams, costParams, stats, simHours]);
-
-  const tooltip = useMemo(() => lcoeTooltip(cost, stats, costParams, simHours), [cost, stats, costParams, simHours]);
+  const [showReport, setShowReport] = useState(false);
 
   return (
     <>
-      <div className="sim-stat">
-        <span className="sim-stat-label">CAPEX</span>
-        <span className="sim-stat-value">{formatBillions(cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.batteryPowerCapex + cost.backupCapex)} EUR</span>
+      <div className="sim-stat sim-stat-clickable" onClick={() => setShowReport(true)} style={{ cursor: 'pointer' }}>
+        <span className="sim-stat-label">LCOE Report</span>
+        <span className="sim-stat-value">→</span>
       </div>
-      <div className="sim-stat" title={tooltip} style={{ cursor: 'help' }}>
-        <span className="sim-stat-label">LCOE</span>
-        <span className="sim-stat-value">{cost.lcoe.toFixed(1)} EUR/MWh</span>
-      </div>
+      {showReport && (
+        <LCOEReport
+          simParams={simParams}
+          costParams={costParams}
+          stats={stats}
+          simHours={simHours}
+          onClose={() => setShowReport(false)}
+        />
+      )}
     </>
   );
 }
