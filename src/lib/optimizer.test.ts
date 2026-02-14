@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { computeTotalCost, coarseSweep, gssRefine, optimize } from './optimizer';
+import { computeTotalCost, sweepVariable, optimize } from './optimizer';
+import type { SweepEvalResult } from './optimizer';
 import { DEFAULT_COST_PARAMS } from '../types/optimizer';
-import type { OptimizationBounds } from '../types/optimizer';
+import type { CostParams } from '../types/optimizer';
 import { DEFAULT_PARAMS } from '../types/simulator';
 import type { SimulatorParams } from '../types/simulator';
 import type { HourlyRecord, GenerationKey } from '../types';
@@ -194,121 +195,74 @@ describe('LCOE', () => {
   });
 });
 
-// Bounds used by search tests (backupPowerMW not optimized but required by type)
-const TEST_BOUNDS: OptimizationBounds = {
-  windScale: [1, 10],
-  solarScale: [1, 10],
-  batteryPowerMW: [0, 5000],
-  batteryCapacityMWh: [0, 50000],
-  backupPowerMW: [0, 5000],
+// Cost params for sweep tests — solar/wind cost triggers the economic ceiling
+const SWEEP_COST_PARAMS: CostParams = {
+  ...DEFAULT_COST_PARAMS,
+  backupCostPerMWh: 100,
 };
 
 type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
-const OPT_VARS: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
 
-/** Helper: run coarse sweep + GSS refine for all variables (same as optimize's inner logic). */
-function searchAll(
-  current: Record<OptVar, number>,
-  bounds: OptimizationBounds,
-  evaluate: (v: Record<OptVar, number>) => number,
-  passes = 3,
-) {
-  for (let p = 0; p < passes; p++) {
-    for (const v of OPT_VARS) coarseSweep(v, current, bounds, evaluate);
-  }
-  for (const v of OPT_VARS) gssRefine(v, current, bounds, evaluate);
-  return { values: current, cost: evaluate(current) };
-}
+describe('sweepVariable', () => {
+  it('stays at lower bound when any increase worsens LCOE', () => {
+    // LCOE increases with scale, backup decreases — but ceiling stops it
+    const current: Record<OptVar, number> = {
+      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0,
+    };
+    const evaluate = (v: Record<OptVar, number>): SweepEvalResult => ({
+      lcoe: v.solarScale * 100,     // monotonically increasing
+      backupMWh: 1000 / v.solarScale, // decreasing backup
+    });
 
-describe('coarse sweep + GSS refine', () => {
-  it('finds exact lower bounds when optimum is at lower boundary', () => {
-    const evaluate = (v: Record<string, number>) =>
-      (v['windScale']! - 1) ** 2
-      + (v['solarScale']! - 1) ** 2
-      + v['batteryPowerMW']! ** 2
-      + v['batteryCapacityMWh']! ** 2;
-
-    const result = searchAll(
-      { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
-      TEST_BOUNDS, evaluate,
-    );
-
-    expect(result.values.windScale).toBe(1);
-    expect(result.values.solarScale).toBe(1);
-    expect(result.values.batteryPowerMW).toBe(0);
-    expect(result.values.batteryCapacityMWh).toBe(0);
-    expect(result.cost).toBe(0);
+    sweepVariable('solarScale', current, 1, evaluate, SWEEP_COST_PARAMS, 8760);
+    expect(current.solarScale).toBe(1);
   });
 
-  it('finds exact upper bounds when optimum is at upper boundary', () => {
-    const evaluate = (v: Record<string, number>) =>
-      (v['windScale']! - 10) ** 2
-      + (v['solarScale']! - 10) ** 2
-      + (v['batteryPowerMW']! - 5000) ** 2
-      + (v['batteryCapacityMWh']! - 50000) ** 2;
+  it('finds interior optimum with U-shaped LCOE', () => {
+    // LCOE dips around solarScale=5, then rises
+    // Backup stays high enough to justify continued search
+    const current: Record<OptVar, number> = {
+      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0,
+    };
+    const evaluate = (v: Record<OptVar, number>): SweepEvalResult => ({
+      lcoe: (v.solarScale - 5) ** 2 + 10,
+      backupMWh: 1e9, // always enough fuel to justify search
+    });
 
-    const result = searchAll(
-      { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
-      TEST_BOUNDS, evaluate,
-    );
-
-    expect(result.values.windScale).toBeCloseTo(10, 0);
-    expect(result.values.solarScale).toBeCloseTo(10, 0);
-    expect(result.values.batteryPowerMW).toBeCloseTo(5000, -2);
-    expect(result.values.batteryCapacityMWh).toBeCloseTo(50000, -3);
+    sweepVariable('solarScale', current, 1, evaluate, SWEEP_COST_PARAMS, 8760);
+    // With 10% growth steps, should land near 5
+    expect(current.solarScale).toBeGreaterThan(4);
+    expect(current.solarScale).toBeLessThan(6);
   });
 
-  it('finds interior optimum when minimum is inside bounds', () => {
-    const evaluate = (v: Record<string, number>) =>
-      (v['windScale']! - 5) ** 2
-      + (v['solarScale']! - 5) ** 2
-      + (v['batteryPowerMW']! - 2500) ** 2
-      + (v['batteryCapacityMWh']! - 25000) ** 2;
+  it('stops at physical ceiling when backup reaches zero', () => {
+    const current: Record<OptVar, number> = {
+      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0,
+    };
+    // LCOE always improves but backup hits 0 at scale=3
+    const evaluate = (v: Record<OptVar, number>): SweepEvalResult => ({
+      lcoe: 100 / v.solarScale,
+      backupMWh: v.solarScale < 3 ? 1000 : 0,
+    });
 
-    const result = searchAll(
-      { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
-      TEST_BOUNDS, evaluate,
-    );
-
-    expect(result.values.windScale).toBeCloseTo(5, 0);
-    expect(result.values.solarScale).toBeCloseTo(5, 0);
-    expect(result.values.batteryPowerMW).toBeCloseTo(2500, -2);
-    expect(result.values.batteryCapacityMWh).toBeCloseTo(25000, -3);
+    sweepVariable('solarScale', current, 1, evaluate, SWEEP_COST_PARAMS, 8760);
+    // Should stop once backup=0, not go further
+    expect(current.solarScale).toBeLessThan(5);
   });
 
-  it('finds optimum with diminishing returns (like cheap renewables)', () => {
-    // Cost drops steeply then rises: benefit of scale vs. CAPEX
-    // Minimum around windScale=8, solarScale=12, batteryPW=4000, batteryCap=30000
-    const evaluate = (v: Record<string, number>) =>
-      (v['windScale']! - 8) ** 2
-      + (v['solarScale']! - 12) ** 2
-      + (v['batteryPowerMW']! - 4000) ** 2
-      + (v['batteryCapacityMWh']! - 30000) ** 2;
+  it('handles zero-start battery with seed value', () => {
+    const current: Record<OptVar, number> = {
+      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0,
+    };
+    // Optimum around 5000 MWh, high backup to justify search
+    const evaluate = (v: Record<OptVar, number>): SweepEvalResult => ({
+      lcoe: (v.batteryCapacityMWh - 5000) ** 2 + 10,
+      backupMWh: 1e9,
+    });
 
-    const result = searchAll(
-      { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
-      TEST_BOUNDS, evaluate,
-    );
-
-    expect(result.values.windScale).toBeCloseTo(8, 0);
-    expect(result.values.solarScale).toBeCloseTo(12, 0);
-    expect(result.values.batteryPowerMW).toBeCloseTo(4000, -2);
-    expect(result.values.batteryCapacityMWh).toBeCloseTo(30000, -3);
-  });
-
-  it('handles monotonically increasing cost (optimum at lower bound)', () => {
-    const evaluate = (v: Record<string, number>) =>
-      v['windScale']! + v['solarScale']! + v['batteryPowerMW']! + v['batteryCapacityMWh']!;
-
-    const result = searchAll(
-      { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0 },
-      TEST_BOUNDS, evaluate,
-    );
-
-    expect(result.values.windScale).toBe(1);
-    expect(result.values.solarScale).toBe(1);
-    expect(result.values.batteryPowerMW).toBe(0);
-    expect(result.values.batteryCapacityMWh).toBe(0);
+    sweepVariable('batteryCapacityMWh', current, 0, evaluate, SWEEP_COST_PARAMS, 8760);
+    expect(current.batteryCapacityMWh).toBeGreaterThan(3000);
+    expect(current.batteryCapacityMWh).toBeLessThan(7000);
   });
 });
 

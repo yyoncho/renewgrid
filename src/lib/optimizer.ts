@@ -4,8 +4,6 @@ import type { CostParams, OptimizationBounds, CostBreakdown } from '../types/opt
 import { preprocessForOptimizer, simulateFast } from './simulate';
 import type { PreprocessedData, FastSimParams, SimStats } from './simulate';
 
-const RESPHI = 2 - (1 + Math.sqrt(5)) / 2; // ~0.382
-
 export function computeTotalCost(
   params: SimulatorParams,
   costParams: CostParams,
@@ -63,17 +61,14 @@ export function computeTotalCost(
 // minimum gas capacity needed for zero unmet demand given those choices.
 type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
 const OPT_VARS: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
-const COARSE_PASSES = 3;    // passes to handle variable coupling
-const MAX_SWEEP_STEPS = 200; // safety cap per variable per sweep
-const GSS_TOLERANCE = 0.02;
+const SWEEP_PASSES = 3;       // passes to handle variable coupling
+const MAX_SWEEP_STEPS = 200;  // safety cap per variable per sweep
+const GROWTH_RATE = 1.1;      // 10% geometric growth per step
 
-// Step sizes for the coarse sweep — no upper bounds, the sweep runs
-// until LCOE stops improving.
-const STEP_SIZES: Record<OptVar, number> = {
-  windScale: 2,
-  solarScale: 2,
-  batteryPowerMW: 2000,
-  batteryCapacityMWh: 50000,
+// Starting seeds for zero-start variables (geometric growth needs a non-zero base)
+const SEED: Partial<Record<OptVar, number>> = {
+  batteryCapacityMWh: 1500,
+  batteryPowerMW: 500,
 };
 
 export interface OptimizeConfig {
@@ -96,88 +91,82 @@ export interface OptimizeResult {
   breakdown: CostBreakdown;
 }
 
-/** Coarse sweep: step upward from the lower bound until LCOE stops improving.
- *  No upper bound — the search self-limits when adding more capacity hurts.
- *  Tolerates one non-improving step to avoid premature cutoff from bumps. */
-export function coarseSweep(
+/** Compute the lifetime cost of adding one more growth step for a variable.
+ *  Includes both CAPEX and lifetime OPEX. Returns 0 for variables with no
+ *  direct cost (battery power). */
+function marginalLifetimeCost(
   varName: OptVar,
-  current: Record<OptVar, number>,
-  bounds: OptimizationBounds,
-  evaluate: (values: Record<OptVar, number>) => number,
-): void {
-  const lo = bounds[varName][0];
-  const step = STEP_SIZES[varName];
-
-  // Evaluate at lower bound
-  current[varName] = lo;
-  let bestCost = evaluate(current);
-  let bestVal = lo;
-  let stale = 0; // consecutive steps without improvement
-
-  // Step upward, stop after 2 consecutive non-improving steps
-  let val = lo;
-  let steps = 0;
-  while (stale < 2 && steps < MAX_SWEEP_STEPS) {
-    val += step;
-    steps++;
-    current[varName] = val;
-    const cost = evaluate(current);
-    if (cost < bestCost) {
-      bestCost = cost;
-      bestVal = val;
-      stale = 0;
-    } else {
-      stale++;
-    }
+  currentVal: number,
+  nextVal: number,
+  costParams: CostParams,
+): number {
+  const delta = nextVal - currentVal;
+  switch (varName) {
+    case 'solarScale':
+      return delta * costParams.installedSolarMW *
+        (costParams.solarCostPerKW + costParams.solarOpexPerKWYear * costParams.amortizationYears) * 1000;
+    case 'windScale':
+      return delta * costParams.installedWindMW *
+        (costParams.windCostPerKW + costParams.windOpexPerKWYear * costParams.amortizationYears) * 1000;
+    case 'batteryCapacityMWh':
+      return delta * costParams.batteryCostPerKWh * 1000;
+    case 'batteryPowerMW':
+      return 0; // no direct cost in the model
   }
-
-  current[varName] = bestVal;
 }
 
-/** GSS refinement: narrow down one variable in a ±1 step window around the
- *  coarse optimum to find the precise value. */
-export function gssRefine(
+export interface SweepEvalResult {
+  lcoe: number;
+  backupMWh: number;
+}
+
+/** Scan all candidate values for a variable within the economic ceiling.
+ *  Candidates grow geometrically (10% steps). The ceiling is reached when
+ *  the next step's lifetime cost exceeds all remaining fuel savings —
+ *  proof that going further is wasteful. Picks the candidate with minimum LCOE. */
+export function sweepVariable(
   varName: OptVar,
   current: Record<OptVar, number>,
-  bounds: OptimizationBounds,
-  evaluate: (values: Record<OptVar, number>) => number,
+  lo: number,
+  evaluate: (values: Record<OptVar, number>) => SweepEvalResult,
+  costParams: CostParams,
+  simHours: number,
 ): void {
-  const lo = bounds[varName][0];
-  const step = STEP_SIZES[varName];
+  const simYears = Math.max(1, simHours / 8760);
+  let bestLcoe = Infinity;
+  let bestVal = lo;
 
-  // Refine in a window around the current best (±1 coarse step), clamped to lower bound
-  let a = Math.max(lo, current[varName] - step);
-  let b = current[varName] + step;
-  const absTol = (b - a) * GSS_TOLERANCE;
-
-  while (b - a > absTol) {
-    const x1 = a + RESPHI * (b - a);
-    const x2 = b - RESPHI * (b - a);
-
-    current[varName] = x1;
-    const f1 = evaluate(current);
-
-    current[varName] = x2;
-    const f2 = evaluate(current);
-
-    if (f1 < f2) {
-      b = x2;
-    } else {
-      a = x1;
-    }
+  // Evaluate at lower bound (no build-out might be optimal)
+  current[varName] = lo;
+  const loResult = evaluate(current);
+  if (loResult.lcoe < bestLcoe) {
+    bestLcoe = loResult.lcoe;
+    bestVal = lo;
   }
 
-  // Check midpoint + lower bound (optimum might be exactly at the minimum)
-  const mid = (a + b) / 2;
-  current[varName] = mid;
-  let bestCost = evaluate(current);
-  let bestVal = mid;
+  // Start geometric growth from seed (for zero-start vars) or lower bound
+  let val = lo > 0 ? lo : (SEED[varName] ?? 1);
 
-  current[varName] = lo;
-  const loCost = evaluate(current);
-  if (loCost < bestCost) {
-    bestCost = loCost;
-    bestVal = lo;
+  for (let step = 0; step < MAX_SWEEP_STEPS; step++) {
+    current[varName] = val;
+    const result = evaluate(current);
+
+    if (result.lcoe < bestLcoe) {
+      bestLcoe = result.lcoe;
+      bestVal = val;
+    }
+
+    // Physical ceiling: no backup remaining
+    if (result.backupMWh === 0) break;
+
+    // Economic ceiling: next step costs more than all remaining fuel
+    const nextVal = val * GROWTH_RATE;
+    const marginal = marginalLifetimeCost(varName, val, nextVal, costParams);
+    const remainingFuel = result.backupMWh * costParams.backupCostPerMWh *
+      costParams.amortizationYears / simYears;
+    if (marginal > 0 && marginal > remainingFuel) break;
+
+    val = nextVal;
   }
 
   current[varName] = bestVal;
@@ -245,14 +234,14 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
   // iteration, and object allocation on every evaluate() call.
   const pre = preprocessForOptimizer(data, baseSimParams, hydroFilling, historicalMinMWh);
 
-  function evaluate(values: Record<OptVar, number>): number {
-    return deriveBackupAndCostFast(values, pre, baseSimParams, costParams, backupCap).lcoe;
+  function evaluate(values: Record<OptVar, number>): SweepEvalResult {
+    const r = deriveBackupAndCostFast(values, pre, baseSimParams, costParams, backupCap);
+    return { lcoe: r.lcoe, backupMWh: r.stats.totalBackupMWh };
   }
 
-  // Phase 1: Coarse sweeps — step each variable upward from the lower
-  // bound, stop as soon as LCOE stops improving.  Multiple passes handle
-  // coupling (optimal battery depends on solar/wind and vice versa).
-  const totalSteps = COARSE_PASSES + 1; // +1 for refinement
+  // Sweep each variable independently with geometric growth, scanning all
+  // candidates within the economic ceiling.  Multiple passes handle coupling
+  // (optimal battery depends on solar/wind and vice versa).
   const current: Record<OptVar, number> = {
     windScale: bounds.windScale[0],
     solarScale: bounds.solarScale[0],
@@ -260,21 +249,12 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     batteryCapacityMWh: bounds.batteryCapacityMWh[0],
   };
 
-  for (let pass = 0; pass < COARSE_PASSES; pass++) {
+  for (let pass = 0; pass < SWEEP_PASSES; pass++) {
     for (const varName of OPT_VARS) {
-      coarseSweep(varName, current, bounds, evaluate);
+      sweepVariable(varName, current, bounds[varName][0], evaluate, costParams, pre.length);
     }
-    onProgress?.(pass + 1, totalSteps, evaluate(current), current);
+    onProgress?.(pass + 1, SWEEP_PASSES, evaluate(current).lcoe, current);
   }
-
-  // Phase 2: GSS refinement — narrow down each variable in a tight
-  // window around the coarse optimum.
-  for (const varName of OPT_VARS) {
-    gssRefine(varName, current, bounds, evaluate);
-  }
-
-  const bestCost = evaluate(current);
-  onProgress?.(totalSteps, totalSteps, bestCost, current);
 
   const final = deriveBackupAndCostFast(current, pre, baseSimParams, costParams, backupCap);
 
