@@ -722,3 +722,25 @@ header h1 {
 .lcoe-breakdown-table .lcoe-credit .lcoe-value {
   color: #27ae60;
 }
+
+.lcoe-system-result {
+  background: #f8f9fa;
+  border-left: 4px solid #e74c3c;
+  padding: 20px;
+  margin: 16px 0;
+  text-align: center;
+}
+
+.lcoe-system-value {
+  font-size: 2rem;
+  font-weight: 700;
+  color: #2c3e50;
+  margin-bottom: 8px;
+  font-family: 'Courier New', monospace;
+}
+
+.lcoe-system-formula {
+  font-size: 0.9rem;
+  color: #666;
+  font-style: italic;
+}
