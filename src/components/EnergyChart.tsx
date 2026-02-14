@@ -585,47 +585,33 @@ function formatBillions(value: number): string {
   return value.toFixed(0);
 }
 
-function lcoeTooltip(cost: CostBreakdown, stats: SimStats, _costParams: CostParams, simHours: number): string {
+function lcoeTooltip(cost: CostBreakdown, stats: SimStats, costParams: CostParams, simHours: number): string {
   const simYears = Math.max(1, simHours / 8760);
   const served = Math.max(0, stats.totalDemandMWh - stats.totalUnmetMWh);
-  const totalCapex = cost.solarCapex + cost.windCapex + cost.batteryCapex + cost.batteryPowerCapex + cost.backupCapex;
-  const totalOpex = cost.backupOpex + cost.solarOpex + cost.windOpex + cost.batteryOpex + cost.vollCost;
-  const totalRevenue = cost.exportRevenue + cost.capacityRevenue;
+  const lifetimeServed = (served / simYears) * costParams.amortizationYears;
   const totalGeneration = served + stats.totalCurtailedMWh;
   const curtailPct = totalGeneration > 0 ? (stats.totalCurtailedMWh / totalGeneration * 100) : 0;
-  const servedPct = stats.totalDemandMWh > 0 ? (served / stats.totalDemandMWh * 100) : 0;
+  const lcoePart = (v: number) => lifetimeServed > 0 ? (v / lifetimeServed).toFixed(1) : '0';
 
-  const lines: string[] = [`=== LCOE Report ===`, ``];
+  const solarTotal = cost.solarCapex + cost.solarOpex;
+  const windTotal = cost.windCapex + cost.windOpex;
+  const batteryTotal = cost.batteryCapex + cost.batteryPowerCapex + cost.batteryOpex;
+  const backupTotal = cost.backupCapex + cost.backupOpex;
 
-  lines.push(`CAPEX: ${formatBillions(totalCapex)} EUR`);
-  if (cost.solarCapex > 0) lines.push(`  Solar: ${formatBillions(cost.solarCapex)}`);
-  if (cost.windCapex > 0) lines.push(`  Wind: ${formatBillions(cost.windCapex)}`);
-  if (cost.batteryCapex > 0) lines.push(`  Battery Energy: ${formatBillions(cost.batteryCapex)}`);
-  if (cost.batteryPowerCapex > 0) lines.push(`  Battery Power: ${formatBillions(cost.batteryPowerCapex)}`);
-  if (cost.backupCapex > 0) lines.push(`  Gas Turbine: ${formatBillions(cost.backupCapex)}`);
+  const lines: string[] = [`=== LCOE Breakdown (EUR/MWh) ===`, ``];
 
-  if (totalOpex > 0) {
-    lines.push(``, `Lifetime OPEX: ${formatBillions(totalOpex)} EUR`);
-    if (cost.solarOpex > 0) lines.push(`  Solar O&M: ${formatBillions(cost.solarOpex)}`);
-    if (cost.windOpex > 0) lines.push(`  Wind O&M: ${formatBillions(cost.windOpex)}`);
-    if (cost.batteryOpex > 0) lines.push(`  Battery O&M: ${formatBillions(cost.batteryOpex)}`);
-    if (cost.backupOpex > 0) lines.push(`  Backup Fuel: ${formatBillions(cost.backupOpex)} (${formatGWh(stats.totalBackupMWh / simYears)}/yr)`);
-    if (cost.vollCost > 0) lines.push(`  VOLL: ${formatBillions(cost.vollCost)}`);
-  }
+  if (solarTotal > 0) lines.push(`Solar:          ${lcoePart(solarTotal)}`);
+  if (windTotal > 0) lines.push(`Wind:           ${lcoePart(windTotal)}`);
+  if (batteryTotal > 0) lines.push(`Battery:        ${lcoePart(batteryTotal)}`);
+  if (backupTotal > 0) lines.push(`Backup:         ${lcoePart(backupTotal)} (${formatGWh(stats.totalBackupMWh / simYears)}/yr fuel)`);
+  if (cost.vollCost > 0) lines.push(`VOLL:           ${lcoePart(cost.vollCost)}`);
+  if (cost.exportRevenue > 0) lines.push(`Export:        -${lcoePart(cost.exportRevenue)}`);
+  if (cost.capacityRevenue > 0) lines.push(`Capacity pay:  -${lcoePart(cost.capacityRevenue)}`);
 
-  if (totalRevenue > 0) {
-    lines.push(``, `Revenue: -${formatBillions(totalRevenue)} EUR`);
-    if (cost.exportRevenue > 0) lines.push(`  Export: ${formatBillions(cost.exportRevenue)}`);
-    if (cost.capacityRevenue > 0) lines.push(`  Capacity: ${formatBillions(cost.capacityRevenue)}`);
-  }
-
-  lines.push(
-    ``,
-    `Served: ${formatGWh(served / simYears)}/yr (${servedPct.toFixed(1)}%)`,
-    `LCOE: ${cost.lcoe.toFixed(1)} EUR/MWh`,
-  );
+  lines.push(``, `LCOE:           ${cost.lcoe.toFixed(1)} EUR/MWh`);
+  lines.push(`Served:         ${formatGWh(served / simYears)}/yr`);
   if (stats.totalCurtailedMWh > 0) {
-    lines.push(`Curtailed: ${formatGWh(stats.totalCurtailedMWh / simYears)}/yr (${curtailPct.toFixed(1)}%)`);
+    lines.push(`Curtailed:      ${formatGWh(stats.totalCurtailedMWh / simYears)}/yr (${curtailPct.toFixed(1)}%)`);
   }
   return lines.join('\n');
 }
