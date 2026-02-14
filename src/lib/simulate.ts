@@ -30,6 +30,7 @@ export interface SimHour {
 
 export interface SimStats {
   totalDemandMWh: number;
+  totalRenewableDemandMWh: number;  // Demand gap our renewable system needs to fill (excludes non-replaced sources)
   totalUnmetMWh: number;
   totalCurtailedMWh: number;
   hoursWithUnmet: number;
@@ -124,6 +125,7 @@ export function simulate(
   hydroSOC = Math.min(hydroSOC, hydroCapMWh);
 
   let totalDemandMWh = 0;
+  let totalRenewableDemandMWh = 0;
   let totalUnmetMWh = 0;
   let totalCurtailedMWh = 0;
   let hoursWithUnmet = 0;
@@ -208,6 +210,7 @@ export function simulate(
 
     // Gap excludes the saved hydro (it's in storage now) but includes forced hydro
     let gap = demand - (pre.totalGen - saved);
+    const initialGap = Math.max(0, gap);  // Save initial gap for renewable demand tracking
     let batteryDischarge = 0;
     let batteryChargeIn = 0;
     let hydroDispatch = 0;
@@ -306,6 +309,7 @@ export function simulate(
     }
 
     totalDemandMWh += demand;
+    totalRenewableDemandMWh += initialGap;  // Accumulate demand gap our renewable system is responsible for
     totalUnmetMWh += unmetDemand;
     totalCurtailedMWh += curtailed;
     totalBackupMWh += backupGen;
@@ -330,7 +334,7 @@ export function simulate(
   return {
     hours,
     stats: {
-      totalDemandMWh, totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
+      totalDemandMWh, totalRenewableDemandMWh, totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
       totalBackupMWh, hoursWithBackup, maxBackupGenMW, maxBackupTimestamp, totalHydroSavedMWh, totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
     },
   };
@@ -457,6 +461,7 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
 
   // Stats accumulators
   let totalDemandMWh = 0;
+  let totalRenewableDemandMWh = 0;
   let totalUnmetMWh = 0;
   let totalCurtailedMWh = 0;
   let hoursWithUnmet = 0;
@@ -501,6 +506,7 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
     }
 
     let gap = demand - (totalGen[idx]! - saved);
+    const initialGap = Math.max(0, gap);  // Save initial gap for renewable demand tracking
     let batteryDischarge = 0;
     let hydroDispatch = 0;
     let backupGen = 0;
@@ -580,6 +586,7 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
     }
 
     totalDemandMWh += demand;
+    totalRenewableDemandMWh += initialGap;  // Accumulate demand gap our renewable system is responsible for
     totalUnmetMWh += unmetDemand;
     totalBackupMWh += backupGen;
     if (backupGen > 0) {
@@ -596,7 +603,7 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
   const finalBatterySocPct = fp.batteryCapacityMWh > 0 ? (batterySOC / fp.batteryCapacityMWh) * 100 : 0;
 
   return {
-    totalDemandMWh, totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
+    totalDemandMWh, totalRenewableDemandMWh, totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
     totalBackupMWh, hoursWithBackup, maxBackupGenMW, maxBackupTimestamp, totalHydroSavedMWh, totalHydroPumpedMWh,
     finalHydroSocPct, finalBatterySocPct,
   };

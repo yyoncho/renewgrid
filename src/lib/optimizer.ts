@@ -10,7 +10,7 @@ export function computeTotalCost(
   totalBackupMWh: number,
   totalCurtailedMWh = 0,
   totalUnmetMWh = 0,
-  totalDemandMWh = 0,
+  totalRenewableDemandMWh = 0,  // Demand gap our renewable system needs to serve
   simHours = 8760,
 ): CostBreakdown {
   // simYears: how many years the simulation covers (for annualizing sim totals)
@@ -47,10 +47,10 @@ export function computeTotalCost(
   // Capacity payment revenue for gas turbine availability (annualized)
   const capacityRevenue = params.backupPowerMW * costParams.capacityPaymentPerKWYear * 1000 * costParams.amortizationYears;
   const totalCost = solarCapex + windCapex + solarOpex + windOpex + batteryCapex + batteryPowerCapex + batteryOpex + backupCapex + backupOpex + vollCost - exportRevenue - capacityRevenue;
-  // LCOE: total lifetime cost / useful energy served (demand minus unmet)
-  const annualServedMWh = Math.max(0, totalDemandMWh - totalUnmetMWh) / simYears;
+  // LCOE: total lifetime cost / useful energy served (renewable demand minus unmet)
+  const annualServedMWh = Math.max(0, totalRenewableDemandMWh - totalUnmetMWh) / simYears;
   const lifetimeServedMWh = annualServedMWh * costParams.amortizationYears;
-  const lcoe = lifetimeServedMWh > 0 ? totalCost / lifetimeServedMWh : 0;
+  const lcoe = lifetimeServedMWh > 0 ? totalCost / lifetimeServedMWh : (totalCost > 0 ? Infinity : 0);
   return {
     solarCapex,
     windCapex,
@@ -102,33 +102,6 @@ export interface OptimizeResult {
   breakdown: CostBreakdown;
 }
 
-/** Compute the lifetime cost of adding one more growth step for a variable.
- *  Includes both CAPEX and lifetime OPEX. Uses CRF to annualize CAPEX. */
-function marginalLifetimeCost(
-  varName: OptVar,
-  currentVal: number,
-  nextVal: number,
-  costParams: CostParams,
-): number {
-  const delta = nextVal - currentVal;
-  const i = costParams.discountRate;
-  const n = costParams.amortizationYears;
-  const crf = i > 0 ? (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1) : 1 / n;
-
-  switch (varName) {
-    case 'solarScale':
-      return delta * costParams.installedSolarMW *
-        (costParams.solarCostPerKW * crf + costParams.solarOpexPerKWYear) * costParams.amortizationYears * 1000;
-    case 'windScale':
-      return delta * costParams.installedWindMW *
-        (costParams.windCostPerKW * crf + costParams.windOpexPerKWYear) * costParams.amortizationYears * 1000;
-    case 'batteryCapacityMWh':
-      return delta * (costParams.batteryCostPerKWh * crf + costParams.batteryOpexPerKWhYear) * costParams.amortizationYears * 1000;
-    case 'batteryPowerMW':
-      return delta * costParams.batteryPowerCostPerKW * crf * costParams.amortizationYears * 1000;
-  }
-}
-
 export interface SweepEvalResult {
   lcoe: number;
   backupMWh: number;
@@ -143,12 +116,11 @@ export function sweepVariable(
   current: Record<OptVar, number>,
   lo: number,
   evaluate: (values: Record<OptVar, number>) => SweepEvalResult,
-  costParams: CostParams,
-  simHours: number,
 ): void {
-  const simYears = Math.max(1, simHours / 8760);
   let bestLcoe = Infinity;
   let bestVal = lo;
+  let stepsWithoutImprovement = 0;
+  const MAX_STEPS_WITHOUT_IMPROVEMENT = 10;
 
   // Evaluate at lower bound (no build-out might be optimal)
   current[varName] = lo;
@@ -168,19 +140,18 @@ export function sweepVariable(
     if (result.lcoe < bestLcoe) {
       bestLcoe = result.lcoe;
       bestVal = val;
+      stepsWithoutImprovement = 0;
+    } else {
+      stepsWithoutImprovement++;
     }
 
     // Physical ceiling: no backup remaining
     if (result.backupMWh === 0) break;
 
-    // Economic ceiling: next step costs more than all remaining fuel
-    const nextVal = val * GROWTH_RATE;
-    const marginal = marginalLifetimeCost(varName, val, nextVal, costParams);
-    const remainingFuel = result.backupMWh * costParams.backupCostPerMWh *
-      costParams.amortizationYears / simYears;
-    if (marginal > 0 && marginal > remainingFuel) break;
+    // Stop if LCOE hasn't improved for many consecutive steps
+    if (stepsWithoutImprovement >= MAX_STEPS_WITHOUT_IMPROVEMENT) break;
 
-    val = nextVal;
+    val = val * GROWTH_RATE;
   }
 
   current[varName] = bestVal;
@@ -213,31 +184,49 @@ function deriveBackupAndCostFast(
     const breakdown = computeTotalCost(
       simParams, costParams,
       stats.totalBackupMWh, stats.totalCurtailedMWh,
-      stats.totalUnmetMWh, stats.totalDemandMWh,
+      stats.totalUnmetMWh, stats.totalRenewableDemandMWh,
       pre.length,
     );
     return { backupPowerMW: 0, cost: breakdown.totalCost, lcoe: breakdown.lcoe, breakdown, stats };
   }
 
-  // Probe with unlimited backup to find peak gap
+  // Compare two options: use backup vs accept unmet demand, choose lower LCOE
+
+  // Option 1: Use zero backup, accept unmet demand
+  fp.backupPowerMW = 0;
+  const noBackupStats = simulateFast(pre, fp);
+  const noBackupBreakdown = computeTotalCost(
+    { ...simParams, backupPowerMW: 0 }, costParams,
+    noBackupStats.totalBackupMWh, noBackupStats.totalCurtailedMWh,
+    noBackupStats.totalUnmetMWh, noBackupStats.totalRenewableDemandMWh,
+    pre.length,
+  );
+
+  // Option 2: Derive minimum backup to cover peak gap
   fp.backupPowerMW = 1e9;
   const probeStats = simulateFast(pre, fp);
   const derivedBackup = Math.min(Math.ceil(probeStats.maxBackupGenMW), backupCap);
 
-  // If capped, re-simulate for accurate unmet demand
   fp.backupPowerMW = derivedBackup;
-  const finalStats = derivedBackup < probeStats.maxBackupGenMW
+  const withBackupStats = derivedBackup < probeStats.maxBackupGenMW
     ? simulateFast(pre, fp)
     : probeStats;
-
-  simParams.backupPowerMW = derivedBackup;
-  const breakdown = computeTotalCost(
-    simParams, costParams,
-    finalStats.totalBackupMWh, finalStats.totalCurtailedMWh,
-    finalStats.totalUnmetMWh, finalStats.totalDemandMWh,
+  const withBackupBreakdown = computeTotalCost(
+    { ...simParams, backupPowerMW: derivedBackup }, costParams,
+    withBackupStats.totalBackupMWh, withBackupStats.totalCurtailedMWh,
+    withBackupStats.totalUnmetMWh, withBackupStats.totalRenewableDemandMWh,
     pre.length,
   );
-  return { backupPowerMW: derivedBackup, cost: breakdown.totalCost, lcoe: breakdown.lcoe, breakdown, stats: finalStats };
+
+  // Choose option with lower LCOE (or lower total cost if both are Infinity)
+  const chooseNoBackup = noBackupBreakdown.lcoe < withBackupBreakdown.lcoe ||
+    (noBackupBreakdown.lcoe === withBackupBreakdown.lcoe && noBackupBreakdown.totalCost <= withBackupBreakdown.totalCost);
+
+  if (chooseNoBackup) {
+    return { backupPowerMW: 0, cost: noBackupBreakdown.totalCost, lcoe: noBackupBreakdown.lcoe, breakdown: noBackupBreakdown, stats: noBackupStats };
+  } else {
+    return { backupPowerMW: derivedBackup, cost: withBackupBreakdown.totalCost, lcoe: withBackupBreakdown.lcoe, breakdown: withBackupBreakdown, stats: withBackupStats };
+  }
 }
 
 export function optimize(config: OptimizeConfig): OptimizeResult {
@@ -265,8 +254,8 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
 
   for (let pass = 0; pass < SWEEP_PASSES; pass++) {
     // Sweep wind and solar first
-    sweepVariable('windScale', current, bounds.windScale[0], evaluate, costParams, pre.length);
-    sweepVariable('solarScale', current, bounds.solarScale[0], evaluate, costParams, pre.length);
+    sweepVariable('windScale', current, bounds.windScale[0], evaluate);
+    sweepVariable('solarScale', current, bounds.solarScale[0], evaluate);
 
     // Battery power and capacity are coupled — neither has value without
     // the other.  On the first pass, seed both to break the deadlock so
@@ -275,8 +264,8 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       current.batteryPowerMW = SEED.batteryPowerMW!;
       current.batteryCapacityMWh = SEED.batteryCapacityMWh!;
     }
-    sweepVariable('batteryPowerMW', current, bounds.batteryPowerMW[0], evaluate, costParams, pre.length);
-    sweepVariable('batteryCapacityMWh', current, bounds.batteryCapacityMWh[0], evaluate, costParams, pre.length);
+    sweepVariable('batteryPowerMW', current, bounds.batteryPowerMW[0], evaluate);
+    sweepVariable('batteryCapacityMWh', current, bounds.batteryCapacityMWh[0], evaluate);
 
     onProgress?.(pass + 1, SWEEP_PASSES, evaluate(current).lcoe, current);
   }

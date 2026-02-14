@@ -27,7 +27,7 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
   const cost = useMemo(() => computeTotalCost(
     simParams, costParams,
     stats.totalBackupMWh, stats.totalCurtailedMWh,
-    stats.totalUnmetMWh, stats.totalDemandMWh,
+    stats.totalUnmetMWh, stats.totalRenewableDemandMWh,
     simHours,
   ), [simParams, costParams, stats, simHours]);
 

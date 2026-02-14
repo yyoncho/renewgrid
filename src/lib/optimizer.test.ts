@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { computeTotalCost, sweepVariable, optimize } from './optimizer';
 import type { SweepEvalResult } from './optimizer';
 import { DEFAULT_COST_PARAMS } from '../types/optimizer';
-import type { CostParams } from '../types/optimizer';
 import { DEFAULT_PARAMS } from '../types/simulator';
 import type { SimulatorParams } from '../types/simulator';
 import type { HourlyRecord, GenerationKey } from '../types';
@@ -200,12 +199,6 @@ describe('LCOE', () => {
   });
 });
 
-// Cost params for sweep tests — solar/wind cost triggers the economic ceiling
-const SWEEP_COST_PARAMS: CostParams = {
-  ...DEFAULT_COST_PARAMS,
-  backupCostPerMWh: 100,
-};
-
 type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
 
 describe('sweepVariable', () => {
@@ -219,7 +212,7 @@ describe('sweepVariable', () => {
       backupMWh: 1000 / v.solarScale, // decreasing backup
     });
 
-    sweepVariable('solarScale', current, 1, evaluate, SWEEP_COST_PARAMS, 8760);
+    sweepVariable('solarScale', current, 1, evaluate);
     expect(current.solarScale).toBe(1);
   });
 
@@ -234,7 +227,7 @@ describe('sweepVariable', () => {
       backupMWh: 1e9, // always enough fuel to justify search
     });
 
-    sweepVariable('solarScale', current, 1, evaluate, SWEEP_COST_PARAMS, 8760);
+    sweepVariable('solarScale', current, 1, evaluate);
     // With 10% growth steps, should land near 5
     expect(current.solarScale).toBeGreaterThan(4);
     expect(current.solarScale).toBeLessThan(6);
@@ -250,7 +243,7 @@ describe('sweepVariable', () => {
       backupMWh: v.solarScale < 3 ? 1000 : 0,
     });
 
-    sweepVariable('solarScale', current, 1, evaluate, SWEEP_COST_PARAMS, 8760);
+    sweepVariable('solarScale', current, 1, evaluate);
     // Should stop once backup=0, not go further
     expect(current.solarScale).toBeLessThan(5);
   });
@@ -265,7 +258,7 @@ describe('sweepVariable', () => {
       backupMWh: 1e9,
     });
 
-    sweepVariable('batteryCapacityMWh', current, 0, evaluate, SWEEP_COST_PARAMS, 8760);
+    sweepVariable('batteryCapacityMWh', current, 0, evaluate);
     expect(current.batteryCapacityMWh).toBeGreaterThan(3000);
     expect(current.batteryCapacityMWh).toBeLessThan(7000);
   });
@@ -455,6 +448,109 @@ describe('CRF and LCOE consistency', () => {
 
     // Battery adds cost without changing served demand
     expect(withBattery.lcoe).toBeGreaterThan(noBattery.lcoe);
+  });
+});
+
+describe('optimizer LCOE minimization', () => {
+  it('builds massive renewables when backup fuel is extremely expensive', () => {
+    // 24 hours: demand 1000 MW, solar covers most but not all
+    const data: HourlyRecord[] = Array.from({ length: 24 }, (_, i) => {
+      const solarGen = i >= 8 && i <= 16 ? 800 : 0; // Solar only during day
+      return makeHour(`2025-01-01T${String(i).padStart(2, '0')}:00`, 1000, { solar: solarGen });
+    });
+
+    const simParams: SimulatorParams = {
+      ...DEFAULT_PARAMS,
+      replaceCoal: false,
+      replaceGas: false,
+      replaceNuclear: false,
+      replaceImport: true,
+      windScale: 1,
+      solarScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+      hydroPowerMW: 0,
+      hydroCapacityGWh: 0,
+      hydroInitialSocPct: 0,
+      hydroPumpPowerMW: 0,
+      hydroPumpEfficiency: 0.8,
+      simStartDate: null,
+      simEndDate: null,
+    };
+
+    const result = optimize({
+      costParams: {
+        ...DEFAULT_COST_PARAMS,
+        backupCostPerMWh: 50_000_000, // Absurdly expensive fuel
+        vollPerMWh: 10_000, // Much cheaper to have unmet demand
+      },
+      bounds: {
+        windScale: [1, 10],
+        solarScale: [1, 10],
+        batteryPowerMW: [0, 5000],
+        batteryCapacityMWh: [0, 50000],
+        backupPowerMW: [0, 5000],
+      },
+      baseSimParams: simParams,
+      data,
+      historicalMinMWh: 0,
+    });
+
+    // Should choose zero backup when fuel is absurdly expensive
+    expect(result.backupPowerMW).toBe(0);
+    expect(result.breakdown.backupOpex).toBe(0);
+    // With VOLL penalty accepted instead of absurd backup fuel cost
+    expect(result.breakdown.vollCost).toBeGreaterThan(0);
+  });
+
+  it('uses backup when fuel cost is less than VOLL', () => {
+    const data: HourlyRecord[] = Array.from({ length: 24 }, (_, i) =>
+      makeHour(`2025-01-01T${String(i).padStart(2, '0')}:00`, 1000, { solar: 500 }),
+    );
+
+    const simParams: SimulatorParams = {
+      ...DEFAULT_PARAMS,
+      replaceCoal: false,
+      replaceGas: false,
+      replaceNuclear: false,
+      replaceImport: true,
+      windScale: 1,
+      solarScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+      hydroPowerMW: 0,
+      hydroCapacityGWh: 0,
+      hydroInitialSocPct: 0,
+      hydroPumpPowerMW: 0,
+      hydroPumpEfficiency: 0.8,
+      simStartDate: null,
+      simEndDate: null,
+    };
+
+    const result = optimize({
+      costParams: {
+        ...DEFAULT_COST_PARAMS,
+        backupCostPerMWh: 100, // Cheap fuel
+        vollPerMWh: 10_000, // Expensive to have unmet demand
+      },
+      bounds: {
+        windScale: [1, 1],
+        solarScale: [1, 1],
+        batteryPowerMW: [0, 0],
+        batteryCapacityMWh: [0, 0],
+        backupPowerMW: [0, 5000],
+      },
+      baseSimParams: simParams,
+      data,
+      historicalMinMWh: 0,
+    });
+
+    // Should use backup because it's cheaper than VOLL
+    expect(result.backupPowerMW).toBeGreaterThan(0);
+    expect(result.breakdown.backupOpex).toBeGreaterThan(0);
+    expect(result.breakdown.vollCost).toBe(0); // No unmet demand
   });
 });
 
