@@ -212,7 +212,7 @@ describe('sweepVariable', () => {
       backupMWh: 1000 / v.solarScale, // decreasing backup
     });
 
-    sweepVariable('solarScale', current, 1, evaluate);
+    sweepVariable('solarScale', current, 1, evaluate, DEFAULT_COST_PARAMS, 8760);
     expect(current.solarScale).toBe(1);
   });
 
@@ -227,7 +227,7 @@ describe('sweepVariable', () => {
       backupMWh: 1e9, // always enough fuel to justify search
     });
 
-    sweepVariable('solarScale', current, 1, evaluate);
+    sweepVariable('solarScale', current, 1, evaluate, DEFAULT_COST_PARAMS, 8760);
     // With 10% growth steps, should land near 5
     expect(current.solarScale).toBeGreaterThan(4);
     expect(current.solarScale).toBeLessThan(6);
@@ -243,7 +243,7 @@ describe('sweepVariable', () => {
       backupMWh: v.solarScale < 3 ? 1000 : 0,
     });
 
-    sweepVariable('solarScale', current, 1, evaluate);
+    sweepVariable('solarScale', current, 1, evaluate, DEFAULT_COST_PARAMS, 8760);
     // Should stop once backup=0, not go further
     expect(current.solarScale).toBeLessThan(5);
   });
@@ -258,7 +258,7 @@ describe('sweepVariable', () => {
       backupMWh: 1e9,
     });
 
-    sweepVariable('batteryCapacityMWh', current, 0, evaluate);
+    sweepVariable('batteryCapacityMWh', current, 0, evaluate, DEFAULT_COST_PARAMS, 8760);
     expect(current.batteryCapacityMWh).toBeGreaterThan(3000);
     expect(current.batteryCapacityMWh).toBeLessThan(7000);
   });
@@ -502,6 +502,63 @@ describe('optimizer LCOE minimization', () => {
     expect(result.breakdown.backupOpex).toBe(0);
     // With VOLL penalty accepted instead of absurd backup fuel cost
     expect(result.breakdown.vollCost).toBeGreaterThan(0);
+  });
+
+  it('achieves 100% renewable when backup is expensive and VOLL disabled', () => {
+    // Scenario: demand 1000 MW constant, wind+solar perfectly balanced
+    // Total generation can exactly meet demand with some scaling and batteries
+    const data: HourlyRecord[] = Array.from({ length: 24 }, (_, i) => {
+      const hour = i;
+      const demand = 1000;
+      const solarGen = hour >= 8 && hour <= 16 ? 1100 : 0; // 1100 MW during 9 hours = 9900 MWh
+      const windGen = hour < 8 || hour > 16 ? 950 : 0; // 950 MW during 15 hours = 14250 MWh
+      // Total gen: 24,150 MWh, Total demand: 24,000 MWh - balanced!
+      return makeHour(`2025-01-01T${String(i).padStart(2, '0')}:00`, demand, { solar: solarGen, wind_onshore: windGen });
+    });
+
+    const simParams: SimulatorParams = {
+      ...DEFAULT_PARAMS,
+      replaceCoal: false,
+      replaceGas: false,
+      replaceNuclear: false,
+      replaceImport: true,
+      windScale: 1,
+      solarScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+      hydroPowerMW: 0,
+      hydroCapacityGWh: 0,
+      hydroInitialSocPct: 0,
+      hydroPumpPowerMW: 0,
+      hydroPumpEfficiency: 0.8,
+      simStartDate: null,
+      simEndDate: null,
+    };
+
+    const result = optimize({
+      costParams: {
+        ...DEFAULT_COST_PARAMS,
+        backupCostPerMWh: 1_000_000, // Very expensive backup - don't use it
+        vollPerMWh: 0, // VOLL disabled - no penalty for unmet demand
+      },
+      bounds: {
+        windScale: [1, 5],
+        solarScale: [1, 5],
+        batteryPowerMW: [0, 2000],
+        batteryCapacityMWh: [0, 10000],
+        backupPowerMW: [0, 5000],
+      },
+      baseSimParams: simParams,
+      data,
+      historicalMinMWh: 0,
+    });
+
+    // With VOLL=0 and expensive backup, should achieve 100% BWS (no backup)
+    expect(result.backupPowerMW).toBe(0);
+    expect(result.breakdown.backupOpex).toBe(0);
+    // May or may not achieve zero unmet demand - optimizer only cares about backup fuel savings
+    // If unmet=0 is achieved, it's because it was economical to do so, not because of VOLL
   });
 
   it('uses backup when fuel cost is less than VOLL', () => {

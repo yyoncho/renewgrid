@@ -116,11 +116,12 @@ export function sweepVariable(
   current: Record<OptVar, number>,
   lo: number,
   evaluate: (values: Record<OptVar, number>) => SweepEvalResult,
+  costParams: CostParams,
+  simHours: number,
 ): void {
+  const simYears = Math.max(1, simHours / 8760);
   let bestLcoe = Infinity;
   let bestVal = lo;
-  let stepsWithoutImprovement = 0;
-  const MAX_STEPS_WITHOUT_IMPROVEMENT = 10;
 
   // Evaluate at lower bound (no build-out might be optimal)
   current[varName] = lo;
@@ -134,27 +135,51 @@ export function sweepVariable(
   let val = lo > 0 ? lo : (SEED[varName] ?? 1);
 
   for (let step = 0; step < MAX_SWEEP_STEPS; step++) {
-    current[varName] = val;
+    const nextVal = val * GROWTH_RATE;
+    current[varName] = nextVal;
     const result = evaluate(current);
 
     if (result.lcoe < bestLcoe) {
       bestLcoe = result.lcoe;
-      bestVal = val;
-      stepsWithoutImprovement = 0;
-    } else {
-      stepsWithoutImprovement++;
+      bestVal = nextVal;
     }
 
-    // Physical ceiling: no backup remaining
+    // Cutoff 1: Physical ceiling - achieved 100% renewable (zero backup)
     if (result.backupMWh === 0) break;
 
-    // Stop if LCOE hasn't improved for many consecutive steps
-    if (stepsWithoutImprovement >= MAX_STEPS_WITHOUT_IMPROVEMENT) break;
+    // Cutoff 2: Economic ceiling - marginal CAPEX exceeds fuel savings
+    const marginalCapex = calculateMarginalCapex(varName, val, nextVal, costParams);
+    const fuelSavings = result.backupMWh * costParams.backupCostPerMWh * costParams.amortizationYears / simYears;
+    if (marginalCapex > fuelSavings) break;
 
-    val = val * GROWTH_RATE;
+    val = nextVal;
   }
 
   current[varName] = bestVal;
+}
+
+/** Calculate marginal CAPEX for incrementing a variable (uses CRF for annualization). */
+function calculateMarginalCapex(
+  varName: OptVar,
+  currentVal: number,
+  nextVal: number,
+  costParams: CostParams,
+): number {
+  const delta = nextVal - currentVal;
+  const i = costParams.discountRate;
+  const n = costParams.amortizationYears;
+  const crf = i > 0 ? (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1) : 1 / n;
+
+  switch (varName) {
+    case 'solarScale':
+      return delta * costParams.installedSolarMW * costParams.solarCostPerKW * crf * costParams.amortizationYears * 1000;
+    case 'windScale':
+      return delta * costParams.installedWindMW * costParams.windCostPerKW * crf * costParams.amortizationYears * 1000;
+    case 'batteryCapacityMWh':
+      return delta * costParams.batteryCostPerKWh * crf * costParams.amortizationYears * 1000;
+    case 'batteryPowerMW':
+      return delta * costParams.batteryPowerCostPerKW * crf * costParams.amortizationYears * 1000;
+  }
 }
 
 /** Fast path: derive backup and cost using preprocessed data (no per-hour allocation). */
@@ -254,8 +279,8 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
 
   for (let pass = 0; pass < SWEEP_PASSES; pass++) {
     // Sweep wind and solar first
-    sweepVariable('windScale', current, bounds.windScale[0], evaluate);
-    sweepVariable('solarScale', current, bounds.solarScale[0], evaluate);
+    sweepVariable('windScale', current, bounds.windScale[0], evaluate, costParams, pre.length);
+    sweepVariable('solarScale', current, bounds.solarScale[0], evaluate, costParams, pre.length);
 
     // Battery power and capacity are coupled — neither has value without
     // the other.  On the first pass, seed both to break the deadlock so
@@ -264,8 +289,8 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       current.batteryPowerMW = SEED.batteryPowerMW!;
       current.batteryCapacityMWh = SEED.batteryCapacityMWh!;
     }
-    sweepVariable('batteryPowerMW', current, bounds.batteryPowerMW[0], evaluate);
-    sweepVariable('batteryCapacityMWh', current, bounds.batteryCapacityMWh[0], evaluate);
+    sweepVariable('batteryPowerMW', current, bounds.batteryPowerMW[0], evaluate, costParams, pre.length);
+    sweepVariable('batteryCapacityMWh', current, bounds.batteryCapacityMWh[0], evaluate, costParams, pre.length);
 
     onProgress?.(pass + 1, SWEEP_PASSES, evaluate(current).lcoe, current);
   }
