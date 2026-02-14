@@ -189,13 +189,13 @@ describe('sweepVariable', () => {
 
   it('finds interior optimum with U-shaped LCOE', () => {
     // LCOE dips around solarScale=5, then rises
-    // Backup stays high enough to justify continued search
+    // Backup decreases steadily but doesn't reach zero until scale > 10
     const current: Record<OptVar, number> = {
       windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0,
     };
     const evaluate = (v: Record<OptVar, number>): SweepEvalResult => ({
       lcoe: (v.solarScale - 5) ** 2 + 10,
-      backupMWh: 1e9, // always enough fuel to justify search
+      backupMWh: Math.max(0, 50000000 - v.solarScale * 4000000), // reaches zero at scale=12.5
     });
 
     sweepVariable('solarScale', current, 1, evaluate, DEFAULT_COST_PARAMS, 8760);
@@ -223,10 +223,10 @@ describe('sweepVariable', () => {
     const current: Record<OptVar, number> = {
       windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0,
     };
-    // Optimum around 5000 MWh, high backup to justify search
+    // Optimum around 5000 MWh, backup decreases rapidly with more battery
     const evaluate = (v: Record<OptVar, number>): SweepEvalResult => ({
       lcoe: (v.batteryCapacityMWh - 5000) ** 2 + 10,
-      backupMWh: 1e9,
+      backupMWh: Math.max(0, 5000000 - v.batteryCapacityMWh * 800),
     });
 
     sweepVariable('batteryCapacityMWh', current, 0, evaluate, DEFAULT_COST_PARAMS, 8760);

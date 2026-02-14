@@ -104,10 +104,10 @@ export interface SweepEvalResult {
   backupMWh: number;
 }
 
-/** Scan all candidate values for a variable within the economic ceiling.
- *  Candidates grow geometrically (10% steps). The ceiling is reached when
- *  the next step's lifetime cost exceeds all remaining fuel savings —
- *  proof that going further is wasteful. Picks the candidate with minimum LCOE. */
+/** Scan all candidate values for a variable, searching until hitting physical
+ *  or economic ceiling. Physical ceiling = 100% renewable (zero backup).
+ *  Economic ceiling = marginal CAPEX exceeds marginal backup fuel savings.
+ *  Picks the candidate with minimum LCOE. */
 export function sweepVariable(
   varName: OptVar,
   current: Record<OptVar, number>,
@@ -130,6 +130,7 @@ export function sweepVariable(
 
   // Start geometric growth from seed (for zero-start vars) or lower bound
   let val = lo > 0 ? lo : (SEED[varName] ?? 1);
+  let prevBackupMWh = loResult.backupMWh;
 
   for (let step = 0; step < MAX_SWEEP_STEPS; step++) {
     const nextVal = val * GROWTH_RATE;
@@ -144,12 +145,15 @@ export function sweepVariable(
     // Cutoff 1: Physical ceiling - achieved 100% renewable (zero backup)
     if (result.backupMWh === 0) break;
 
-    // Cutoff 2: Economic ceiling - marginal CAPEX exceeds fuel savings
+    // Cutoff 2: Economic ceiling - marginal CAPEX exceeds marginal fuel savings
+    const fuelSaved = Math.max(0, prevBackupMWh - result.backupMWh);
     const marginalCapex = calculateMarginalCapex(varName, val, nextVal, costParams);
-    const fuelSavings = result.backupMWh * costParams.backupCostPerMWh * costParams.amortizationYears / simYears;
-    if (marginalCapex > fuelSavings) break;
+    const marginalFuelSavings = fuelSaved * costParams.backupCostPerMWh * costParams.amortizationYears / simYears;
+    // If we're not saving fuel and CAPEX is positive, no point continuing
+    if (marginalCapex > marginalFuelSavings) break;
 
     val = nextVal;
+    prevBackupMWh = result.backupMWh;
   }
 
   current[varName] = bestVal;
@@ -240,14 +244,28 @@ function deriveBackupAndCostFast(
     pre.length,
   );
 
-  // Choose option with lower LCOE (or lower total cost if both are Infinity)
-  const chooseNoBackup = noBackupBreakdown.lcoe < withBackupBreakdown.lcoe ||
-    (noBackupBreakdown.lcoe === withBackupBreakdown.lcoe && noBackupBreakdown.totalCost <= withBackupBreakdown.totalCost);
+  // Demand must be met - reject configurations with unmet demand unless backup fuel is absurdly expensive
+  const noBackupMeetsDemand = noBackupStats.totalUnmetMWh === 0;
+  const withBackupMeetsDemand = withBackupStats.totalUnmetMWh === 0;
+  const bothFinite = isFinite(noBackupBreakdown.lcoe) && isFinite(withBackupBreakdown.lcoe);
 
-  if (chooseNoBackup) {
+  // Only skip backup when fuel is absurdly expensive (LCOE >10× higher than accepting unmet demand)
+  const backupAbsurdlyExpensive = bothFinite && withBackupBreakdown.lcoe > noBackupBreakdown.lcoe * 10;
+
+  // Priority: meet demand, unless backup fuel makes it absurdly expensive
+  if (withBackupMeetsDemand && !backupAbsurdlyExpensive) {
+    // Backup meets demand and is not absurdly expensive - use it
+    return { backupPowerMW: derivedBackup, cost: withBackupBreakdown.totalCost, lcoe: withBackupBreakdown.lcoe, breakdown: withBackupBreakdown, stats: withBackupStats };
+  } else if (noBackupMeetsDemand) {
+    // No backup needed or backup is absurdly expensive - use no backup
     return { backupPowerMW: 0, cost: noBackupBreakdown.totalCost, lcoe: noBackupBreakdown.lcoe, breakdown: noBackupBreakdown, stats: noBackupStats };
   } else {
-    return { backupPowerMW: derivedBackup, cost: withBackupBreakdown.totalCost, lcoe: withBackupBreakdown.lcoe, breakdown: withBackupBreakdown, stats: withBackupStats };
+    // Failure: neither option meets demand - choose lower LCOE (closer to meeting demand)
+    const chooseNoBackup = noBackupBreakdown.lcoe < withBackupBreakdown.lcoe ||
+      (noBackupBreakdown.lcoe === withBackupBreakdown.lcoe && noBackupBreakdown.totalCost <= withBackupBreakdown.totalCost);
+    return chooseNoBackup
+      ? { backupPowerMW: 0, cost: noBackupBreakdown.totalCost, lcoe: noBackupBreakdown.lcoe, breakdown: noBackupBreakdown, stats: noBackupStats }
+      : { backupPowerMW: derivedBackup, cost: withBackupBreakdown.totalCost, lcoe: withBackupBreakdown.lcoe, breakdown: withBackupBreakdown, stats: withBackupStats };
   }
 }
 
