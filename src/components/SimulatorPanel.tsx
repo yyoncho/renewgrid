@@ -457,6 +457,15 @@ export function SimulatorPanel({
               step={1}
             />
             <NumberInput
+              label="Discount Rate"
+              value={costParams.discountRate * 100}
+              unit="%"
+              onChange={(v) => updateCost({ discountRate: v / 100 })}
+              min={0}
+              max={20}
+              step={0.5}
+            />
+            <NumberInput
               label="Existing Battery"
               value={costParams.existingBatteryMWh}
               unit="MWh"

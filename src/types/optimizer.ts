@@ -13,6 +13,7 @@ export interface CostParams {
   backupCapexPerKW: number;     // EUR/kW CAPEX for gas turbine capacity
   backupCostPerMWh: number;     // EUR/MWh OPEX for backup fuel
   amortizationYears: number;    // Years to amortize CAPEX against annual OPEX
+  discountRate: number;         // Discount rate for CRF calculation (e.g., 0.07 = 7%)
   existingBatteryMWh: number;   // Already-built battery capacity (no CAPEX)
   exportPricePerMWh: number;    // EUR/MWh revenue for curtailed/exported energy
   installedSolarMW: number;     // Actual installed solar capacity (for cost calc)
@@ -32,6 +33,7 @@ export const DEFAULT_COST_PARAMS: CostParams = {
   backupCapexPerKW: 500,
   backupCostPerMWh: 120,
   amortizationYears: 25,
+  discountRate: 0.07,
   existingBatteryMWh: 0,
   exportPricePerMWh: 0,
   installedSolarMW: 5000,

@@ -35,13 +35,23 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
   const served = Math.max(0, stats.totalDemandMWh - stats.totalUnmetMWh);
   const lifetimeServed = (served / simYears) * costParams.amortizationYears;
 
-  // Standalone LCOE per technology (EUR/MWh) - simplified without CRF for now
-  // LCOE = (CAPEX / years + O&M) / (8760 × CF)
-  // We'll use the system's total served as a proxy since we don't track per-source generation yet
+  // Capital Recovery Factor: CRF = i(1+i)^n / ((1+i)^n - 1)
+  const i = costParams.discountRate;
+  const n = costParams.amortizationYears;
+  const crf = (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1);
+
+  // Estimated capacity factors for Bulgaria (can be made configurable later)
+  const solarCF = 0.16;  // ~16% for Bulgaria
+  const windCF = 0.25;   // ~25% for Bulgaria
+
+  // Standalone LCOE using Lazard formula (EUR/MWh)
+  // LCOE = (CAPEX × CRF + Fixed O&M) / (8760 × CF)
+  const solarStandaloneLCOE = (costParams.solarCostPerKW * crf + costParams.solarOpexPerKWYear) / (8.76 * solarCF);
+  const windStandaloneLCOE = (costParams.windCostPerKW * crf + costParams.windOpexPerKWYear) / (8.76 * windCF);
 
   // Per-component LCOE contributions to system LCOE (EUR/MWh)
-  const solarLCOE = lifetimeServed > 0 ? (cost.solarCapex + cost.solarOpex) / lifetimeServed : 0;
-  const windLCOE = lifetimeServed > 0 ? (cost.windCapex + cost.windOpex) / lifetimeServed : 0;
+  const solarSystemLCOE = lifetimeServed > 0 ? (cost.solarCapex + cost.solarOpex) / lifetimeServed : 0;
+  const windSystemLCOE = lifetimeServed > 0 ? (cost.windCapex + cost.windOpex) / lifetimeServed : 0;
   const batteryLCOE = lifetimeServed > 0 ? (cost.batteryCapex + cost.batteryPowerCapex + cost.batteryOpex) / lifetimeServed : 0;
   const backupLCOE = lifetimeServed > 0 ? (cost.backupCapex + cost.backupOpex) / lifetimeServed : 0;
   const exportCredit = lifetimeServed > 0 ? cost.exportRevenue / lifetimeServed : 0;
@@ -56,7 +66,48 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
 
         <div className="lcoe-report-content">
           <section className="lcoe-section">
-            <h3>System LCOE</h3>
+            <h3>Standalone LCOE (Lazard Formula)</h3>
+            <p className="lcoe-note">
+              Theoretical cost per technology using standard formula: LCOE = (CAPEX × CRF + O&M) / (8760 × CF)
+            </p>
+            <table className="lcoe-table">
+              <thead>
+                <tr>
+                  <th>Technology</th>
+                  <th>CAPEX × CRF</th>
+                  <th>O&M</th>
+                  <th>Capacity Factor</th>
+                  <th>LCOE (EUR/MWh)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Solar</td>
+                  <td>{formatNum(costParams.solarCostPerKW * crf)}</td>
+                  <td>{formatNum(costParams.solarOpexPerKWYear)}</td>
+                  <td>{formatNum(solarCF * 100, 0)}%</td>
+                  <td className="lcoe-value">{formatNum(solarStandaloneLCOE)}</td>
+                </tr>
+                <tr>
+                  <td>Wind</td>
+                  <td>{formatNum(costParams.windCostPerKW * crf)}</td>
+                  <td>{formatNum(costParams.windOpexPerKWYear)}</td>
+                  <td>{formatNum(windCF * 100, 0)}%</td>
+                  <td className="lcoe-value">{formatNum(windStandaloneLCOE)}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p className="lcoe-note">
+              CRF = {formatNum(crf, 4)} (discount rate {formatNum(costParams.discountRate * 100, 0)}%, {costParams.amortizationYears} years).
+              Capacity factors estimated for Bulgaria.
+            </p>
+          </section>
+
+          <section className="lcoe-section">
+            <h3>System LCOE (After Curtailment, Backup, Export)</h3>
+            <p className="lcoe-note">
+              Actual system cost accounting for all components, curtailment losses, backup fuel, and revenues.
+            </p>
             <table className="lcoe-table lcoe-breakdown-table">
               <thead>
                 <tr>
@@ -68,13 +119,13 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
                 {cost.solarCapex + cost.solarOpex > 0 && (
                   <tr>
                     <td>Solar</td>
-                    <td className="lcoe-value">{formatNum(solarLCOE)}</td>
+                    <td className="lcoe-value">{formatNum(solarSystemLCOE)}</td>
                   </tr>
                 )}
                 {cost.windCapex + cost.windOpex > 0 && (
                   <tr>
                     <td>Wind</td>
-                    <td className="lcoe-value">{formatNum(windLCOE)}</td>
+                    <td className="lcoe-value">{formatNum(windSystemLCOE)}</td>
                   </tr>
                 )}
                 {cost.batteryCapex + cost.batteryPowerCapex + cost.batteryOpex > 0 && (
@@ -114,8 +165,7 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
               </tbody>
             </table>
             <p className="lcoe-note">
-              System LCOE = Total Lifetime Cost / Lifetime Served Energy.
-              Served: {formatBig(served / simYears / 1000)} GWh/yr over {costParams.amortizationYears} years = {formatBig(lifetimeServed)} MWh total.
+              System LCOE = Total Lifetime Cost / Lifetime Served Energy ({formatBig(lifetimeServed)} MWh).
             </p>
           </section>
 
@@ -261,7 +311,7 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
                     <td>{formatBig(cost.solarCapex)}</td>
                     <td>{formatBig(cost.solarOpex)}</td>
                     <td>{formatBig(cost.solarCapex + cost.solarOpex)}</td>
-                    <td className="lcoe-value">{formatNum(solarLCOE)}</td>
+                    <td className="lcoe-value">{formatNum(solarSystemLCOE)}</td>
                   </tr>
                 )}
                 {cost.windCapex + cost.windOpex > 0 && (
@@ -270,7 +320,7 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
                     <td>{formatBig(cost.windCapex)}</td>
                     <td>{formatBig(cost.windOpex)}</td>
                     <td>{formatBig(cost.windCapex + cost.windOpex)}</td>
-                    <td className="lcoe-value">{formatNum(windLCOE)}</td>
+                    <td className="lcoe-value">{formatNum(windSystemLCOE)}</td>
                   </tr>
                 )}
                 {cost.batteryCapex + cost.batteryPowerCapex + cost.batteryOpex > 0 && (
