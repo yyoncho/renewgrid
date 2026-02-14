@@ -33,6 +33,16 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
 
   const simYears = Math.max(1, simHours / 8760);
   const served = Math.max(0, stats.totalDemandMWh - stats.totalUnmetMWh);
+  const lifetimeServed = (served / simYears) * costParams.amortizationYears;
+
+  // Component contributions to system LCOE (EUR/MWh)
+  const solarContribution = lifetimeServed > 0 ? (cost.solarCapex + cost.solarOpex) / lifetimeServed : 0;
+  const windContribution = lifetimeServed > 0 ? (cost.windCapex + cost.windOpex) / lifetimeServed : 0;
+  const batteryContribution = lifetimeServed > 0 ? (cost.batteryCapex + cost.batteryPowerCapex + cost.batteryOpex) / lifetimeServed : 0;
+  const backupContribution = lifetimeServed > 0 ? (cost.backupCapex + cost.backupOpex) / lifetimeServed : 0;
+  const vollContribution = lifetimeServed > 0 ? cost.vollCost / lifetimeServed : 0;
+  const exportCredit = lifetimeServed > 0 ? cost.exportRevenue / lifetimeServed : 0;
+  const capacityCredit = lifetimeServed > 0 ? cost.capacityRevenue / lifetimeServed : 0;
 
   // Capital Recovery Factor: CRF = i(1+i)^n / ((1+i)^n - 1)
   const i = costParams.discountRate;
@@ -99,14 +109,35 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
           <section className="lcoe-section">
             <h3>System LCOE</h3>
             <p className="lcoe-note">
-              Actual system cost accounting for curtailment losses, backup fuel, battery storage, and export revenue.
+              Actual system cost accounting for all components, curtailment losses, backup fuel, and revenues.
             </p>
             <div className="lcoe-system-result">
               <div className="lcoe-system-value">{formatNum(cost.lcoe)} EUR/MWh</div>
-              <div className="lcoe-system-formula">
-                Total Cost ({formatBig(cost.totalCost)} EUR) / Served Energy ({formatBig(served / simYears / 1000)} GWh/yr × {costParams.amortizationYears} years)
-              </div>
             </div>
+            <div className="lcoe-formula">
+              <strong>System LCOE Formula:</strong><br />
+              LCOE = (Total Cost) / (Lifetime Served Energy)
+              {solarContribution > 0 && <><br />     = Solar Contribution</>}
+              {windContribution > 0 && <> + Wind Contribution</>}
+              {batteryContribution > 0 && <> + Battery Contribution</>}
+              {backupContribution > 0 && <> + Backup Contribution</>}
+              {vollContribution > 0 && <> + VOLL Penalty</>}
+              {exportCredit > 0 && <> - Export Revenue</>}
+              {capacityCredit > 0 && <> - Capacity Payments</>}
+              <br />
+              {solarContribution > 0 && <>     = {formatNum(solarContribution)}</>}
+              {windContribution > 0 && <> + {formatNum(windContribution)}</>}
+              {batteryContribution > 0 && <> + {formatNum(batteryContribution)}</>}
+              {backupContribution > 0 && <> + {formatNum(backupContribution)}</>}
+              {vollContribution > 0 && <> + {formatNum(vollContribution)}</>}
+              {exportCredit > 0 && <> - {formatNum(exportCredit)}</>}
+              {capacityCredit > 0 && <> - {formatNum(capacityCredit)}</>}
+              <br />     = <strong>{formatNum(cost.lcoe)} EUR/MWh</strong>
+            </div>
+            <p className="lcoe-note">
+              Each contribution = Component Cost / Lifetime Served Energy ({formatBig(lifetimeServed)} MWh over {costParams.amortizationYears} years).
+              Note: Component contributions ≠ standalone LCOE (which is cost per component's own generation).
+            </p>
           </section>
 
           <section className="lcoe-section">
