@@ -27,7 +27,7 @@ export const DEFAULT_COST_PARAMS: CostParams = {
   solarOpexPerKWYear: 0,
   windOpexPerKWYear: 0,
   batteryCostPerKWh: 120,
-  batteryOpexPerKWhYear: 12,
+  batteryOpexPerKWhYear: 2.5,
   batteryPowerCostPerKW: 150,
   backupCapexPerKW: 500,
   backupCostPerMWh: 120,
