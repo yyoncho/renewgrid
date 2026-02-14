@@ -296,7 +296,18 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     batteryCapacityMWh: bounds.batteryCapacityMWh[0],
   };
 
-  let bestLcoe = evaluate(current).lcoe;
+  // Establish baseline: the "do nothing except backup" solution
+  const baselineEval = deriveBackupAndCostFast(current, pre, baseSimParams, costParams, backupCap);
+  const baselineLcoe = baselineEval.lcoe;
+  const baselineUnmetPct = baselineEval.stats.totalUnmetMWh / Math.max(1, baselineEval.stats.totalRenewableDemandMWh);
+
+  // Only enforce baseline constraint if baseline is reasonable (meets demand and uses non-absurd fuel cost)
+  // If baseline fails to meet demand or uses absurdly expensive fuel, just minimize LCOE
+  const backupFuelAbsurd = costParams.backupCostPerMWh > 10000; // >10k EUR/MWh is absurd
+  const baselineUnreliable = baselineUnmetPct > 0.5; // >50% unmet is unreliable
+  const enforceBaselineConstraint = !backupFuelAbsurd && !baselineUnreliable && isFinite(baselineLcoe);
+
+  let bestLcoe = baselineLcoe;
   const vars: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
   const simYears = Math.max(1, pre.length / 8760);
 
@@ -314,14 +325,20 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       current[varName] = nextVal;
       const result = evaluate(current);
 
-      // Keep if: (1) LCOE improves, OR (2) fuel savings justify the marginal CAPEX
+      // Keep if: (1) LCOE improves, OR (2) fuel savings justify CAPEX
+      // BUT: if baseline is reasonable, never accept a configuration worse than baseline
       const lcoeImproves = result.lcoe < bestLcoe;
+      const betterThanBaseline = result.lcoe <= baselineLcoe;
       const fuelSaved = Math.max(0, prevResult.backupMWh - result.backupMWh);
       const marginalCapex = calculateMarginalCapex(varName, originalVal, nextVal, costParams);
       const marginalFuelSavings = fuelSaved * costParams.backupCostPerMWh * costParams.amortizationYears / simYears;
       const economicallyJustified = marginalFuelSavings > marginalCapex;
 
-      if (lcoeImproves || economicallyJustified) {
+      const acceptable = enforceBaselineConstraint
+        ? (betterThanBaseline && (lcoeImproves || economicallyJustified))
+        : (lcoeImproves || economicallyJustified);
+
+      if (acceptable) {
         if (lcoeImproves) bestLcoe = result.lcoe;
         anyProgress = true;
         // Keep this change and continue with other variables
