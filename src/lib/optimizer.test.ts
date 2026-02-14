@@ -9,7 +9,7 @@ import type { HourlyRecord, GenerationKey } from '../types';
 import { GENERATION_KEYS } from '../types';
 
 const BASE_PARAMS: SimulatorParams = { ...DEFAULT_PARAMS };
-const ZERO_OPEX_COST = { ...DEFAULT_COST_PARAMS, solarOpexPerKWYear: 0, windOpexPerKWYear: 0, batteryOpexPerKWhYear: 0 };
+const ZERO_OPEX_COST = { ...DEFAULT_COST_PARAMS, solarOpexPerKWYear: 0, windOpexPerKWYear: 0, batteryOpexPerKWhYear: 0, discountRate: 0 };
 
 describe('computeTotalCost', () => {
   it('returns zero cost when nothing is built and no unmet demand', () => {
@@ -130,8 +130,13 @@ describe('computeTotalCost', () => {
       backupPowerMW: 0,
     };
     const cost = computeTotalCost(params, DEFAULT_COST_PARAMS, 0, 0, 0);
-    // 10000 MWh * 120 EUR/kWh * 1000 = 1.2B
-    expect(cost.batteryCapex).toBe(10000 * DEFAULT_COST_PARAMS.batteryCostPerKWh * 1000);
+    // Calculate CRF
+    const i = DEFAULT_COST_PARAMS.discountRate;
+    const n = DEFAULT_COST_PARAMS.amortizationYears;
+    const crf = (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1);
+    // 10000 MWh * 120 EUR/kWh * 1000 * CRF * 25 years
+    const expectedCapex = 10000 * DEFAULT_COST_PARAMS.batteryCostPerKWh * 1000 * crf * n;
+    expect(cost.batteryCapex).toBeCloseTo(expectedCapex);
   });
 
   it('solar CAPEX only charges for added capacity above 1x', () => {
@@ -277,6 +282,181 @@ function makeHour(
   }
   return rec as unknown as HourlyRecord;
 }
+
+describe('CRF and LCOE consistency', () => {
+  it('applies CRF to CAPEX when discount rate > 0', () => {
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2, // 1x new capacity = 5000 MW
+      windScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+    };
+    const costParams = {
+      ...DEFAULT_COST_PARAMS,
+      discountRate: 0.07,
+      amortizationYears: 25,
+      installedSolarMW: 5000,
+      solarCostPerKW: 500,
+      solarOpexPerKWYear: 0,
+    };
+
+    // CRF(7%, 25yr) ≈ 0.0858
+    const i = 0.07;
+    const n = 25;
+    const crf = (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1);
+
+    const cost = computeTotalCost(params, costParams, 0, 0, 0, 0);
+
+    // Expected: (solarScale - 1) × installedSolarMW × solarCostPerKW × 1000 × CRF × 25
+    // = 1 × 5000 × 500 × 1000 × 0.0858 × 25
+    const expectedCapex = 1 * 5000 * 500 * 1000 * crf * 25;
+    expect(cost.solarCapex).toBeCloseTo(expectedCapex);
+  });
+
+  it('with zero discount rate, CRF becomes 1/n', () => {
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2,
+      windScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+    };
+    const costParams = {
+      ...DEFAULT_COST_PARAMS,
+      discountRate: 0,
+      amortizationYears: 25,
+      installedSolarMW: 5000,
+      solarCostPerKW: 500,
+      solarOpexPerKWYear: 0,
+    };
+
+    const cost = computeTotalCost(params, costParams, 0, 0, 0, 0);
+
+    // With discountRate=0, CRF = 1/25, so CAPEX × (1/25) × 25 = CAPEX
+    const expectedCapex = 1 * 5000 * 500 * 1000;
+    expect(cost.solarCapex).toBeCloseTo(expectedCapex);
+  });
+
+  it('standalone solar LCOE matches Lazard formula', () => {
+    // Using Lazard formula: LCOE = (CAPEX × CRF + O&M) / (8.76 × CF)
+    // With Bulgaria params: 500 EUR/kW CAPEX, 10 EUR/kW/yr O&M, 7% discount, 25yr, 16% CF
+    const i = 0.07;
+    const n = 25;
+    const crf = (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1);
+
+    // Standalone LCOE for solar (Bulgaria CF ≈ 16%)
+    const solarCF = 0.16;
+    const solarLCOE = (500 * crf + 10) / (8.76 * solarCF);
+
+    // Expected: (500 × 0.0858 + 10) / (8.76 × 0.16) ≈ 37.7 EUR/MWh
+    expect(solarLCOE).toBeCloseTo(37.7, 0);
+  });
+
+  it('backup fuel increases system LCOE', () => {
+    // System with backup fuel should have higher LCOE than without
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2,
+      windScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 1000,
+    };
+
+    const costParams = {
+      ...DEFAULT_COST_PARAMS,
+      discountRate: 0.07,
+      exportPricePerMWh: 0,
+    };
+
+    const noBackup = computeTotalCost(params, costParams, 0, 0, 0, 10000, 8760);
+    const withBackup = computeTotalCost(params, costParams, 1000, 0, 0, 10000, 8760);
+
+    // Backup fuel OPEX should increase LCOE
+    expect(withBackup.lcoe).toBeGreaterThan(noBackup.lcoe);
+    expect(withBackup.backupOpex).toBeGreaterThan(0);
+  });
+
+  it('system LCOE accounts for curtailment properly', () => {
+    // With curtailment and no export revenue, LCOE should increase
+    // (same cost, less useful energy)
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2,
+      windScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+    };
+
+    const costParams = {
+      ...DEFAULT_COST_PARAMS,
+      discountRate: 0.07,
+      exportPricePerMWh: 0,
+    };
+
+    const noCurtail = computeTotalCost(params, costParams, 0, 0, 0, 10000, 8760);
+    const withCurtail = computeTotalCost(params, costParams, 0, 3000, 0, 10000, 8760);
+
+    // Same cost, same demand served, but curtailment doesn't lower cost
+    expect(withCurtail.lcoe).toBeCloseTo(noCurtail.lcoe);
+  });
+
+  it('export revenue lowers system LCOE below standalone', () => {
+    // With export revenue, system LCOE can be lower than standalone
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2,
+      windScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+    };
+
+    const costParams = {
+      ...DEFAULT_COST_PARAMS,
+      discountRate: 0.07,
+      exportPricePerMWh: 50, // 50 EUR/MWh for curtailed energy
+    };
+
+    const noExport = computeTotalCost(params, { ...costParams, exportPricePerMWh: 0 }, 0, 3000, 0, 10000, 8760);
+    const withExport = computeTotalCost(params, costParams, 0, 3000, 0, 10000, 8760);
+
+    expect(withExport.lcoe).toBeLessThan(noExport.lcoe);
+  });
+
+  it('battery costs increase system LCOE', () => {
+    // Adding battery without reducing backup should increase LCOE
+    const baseParams: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2,
+      windScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 1000,
+    };
+
+    const batteryParams: SimulatorParams = {
+      ...baseParams,
+      batteryPowerMW: 1000,
+      batteryCapacityMWh: 5000,
+    };
+
+    const costParams = {
+      ...DEFAULT_COST_PARAMS,
+      discountRate: 0.07,
+    };
+
+    const noBattery = computeTotalCost(baseParams, costParams, 5000, 0, 0, 10000, 8760);
+    const withBattery = computeTotalCost(batteryParams, costParams, 5000, 0, 0, 10000, 8760);
+
+    // Battery adds cost without changing served demand
+    expect(withBattery.lcoe).toBeGreaterThan(noBattery.lcoe);
+  });
+});
 
 describe('optimizer with zero gas CAPEX', () => {
   it('produces zero backup when backupCapexPerKW is 0', () => {

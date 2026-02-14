@@ -16,19 +16,26 @@ export function computeTotalCost(
   // simYears: how many years the simulation covers (for annualizing sim totals)
   const simYears = Math.max(1, simHours / 8760);
 
-  const solarCapex = Math.max(0, params.solarScale - 1) * costParams.installedSolarMW * costParams.solarCostPerKW * 1000;
-  const windCapex = Math.max(0, params.windScale - 1) * costParams.installedWindMW * costParams.windCostPerKW * 1000;
+  // Calculate Capital Recovery Factor (CRF) for proper LCOE accounting
+  // CRF converts one-time CAPEX into equivalent annual payment over project life
+  const i = costParams.discountRate;
+  const n = costParams.amortizationYears;
+  const crf = i > 0 ? (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1) : 1 / n;
+
+  // CAPEX annualized via CRF, then multiplied by amortizationYears for lifetime cost
+  const solarCapex = Math.max(0, params.solarScale - 1) * costParams.installedSolarMW * costParams.solarCostPerKW * 1000 * crf * costParams.amortizationYears;
+  const windCapex = Math.max(0, params.windScale - 1) * costParams.installedWindMW * costParams.windCostPerKW * 1000 * crf * costParams.amortizationYears;
   // Solar/Wind O&M (annualized over lifetime) — applied to total scaled capacity
   const solarOpex = params.solarScale * costParams.installedSolarMW * costParams.solarOpexPerKWYear * 1000 * costParams.amortizationYears;
   const windOpex = params.windScale * costParams.installedWindMW * costParams.windOpexPerKWYear * 1000 * costParams.amortizationYears;
   // Only charge CAPEX for battery capacity above the existing baseline
   const newBatteryMWh = Math.max(0, params.batteryCapacityMWh - costParams.existingBatteryMWh);
-  const batteryCapex = newBatteryMWh * costParams.batteryCostPerKWh * 1000;
-  const batteryPowerCapex = params.batteryPowerMW * costParams.batteryPowerCostPerKW * 1000;
+  const batteryCapex = newBatteryMWh * costParams.batteryCostPerKWh * 1000 * crf * costParams.amortizationYears;
+  const batteryPowerCapex = params.batteryPowerMW * costParams.batteryPowerCostPerKW * 1000 * crf * costParams.amortizationYears;
   // Battery O&M (annualized over lifetime) — applied to total capacity
   const batteryOpex = params.batteryCapacityMWh * costParams.batteryOpexPerKWhYear * 1000 * costParams.amortizationYears;
   // Gas turbine CAPEX
-  const backupCapex = params.backupPowerMW * costParams.backupCapexPerKW * 1000;
+  const backupCapex = params.backupPowerMW * costParams.backupCapexPerKW * 1000 * crf * costParams.amortizationYears;
   // Sim totals are for the full sim period — annualize by dividing by simYears,
   // then multiply by amortizationYears for lifetime cost
   const annualFactor = costParams.amortizationYears / simYears;
@@ -96,8 +103,7 @@ export interface OptimizeResult {
 }
 
 /** Compute the lifetime cost of adding one more growth step for a variable.
- *  Includes both CAPEX and lifetime OPEX. Returns 0 for variables with no
- *  direct cost (battery power). */
+ *  Includes both CAPEX and lifetime OPEX. Uses CRF to annualize CAPEX. */
 function marginalLifetimeCost(
   varName: OptVar,
   currentVal: number,
@@ -105,17 +111,21 @@ function marginalLifetimeCost(
   costParams: CostParams,
 ): number {
   const delta = nextVal - currentVal;
+  const i = costParams.discountRate;
+  const n = costParams.amortizationYears;
+  const crf = i > 0 ? (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1) : 1 / n;
+
   switch (varName) {
     case 'solarScale':
       return delta * costParams.installedSolarMW *
-        (costParams.solarCostPerKW + costParams.solarOpexPerKWYear * costParams.amortizationYears) * 1000;
+        (costParams.solarCostPerKW * crf + costParams.solarOpexPerKWYear) * costParams.amortizationYears * 1000;
     case 'windScale':
       return delta * costParams.installedWindMW *
-        (costParams.windCostPerKW + costParams.windOpexPerKWYear * costParams.amortizationYears) * 1000;
+        (costParams.windCostPerKW * crf + costParams.windOpexPerKWYear) * costParams.amortizationYears * 1000;
     case 'batteryCapacityMWh':
-      return delta * (costParams.batteryCostPerKWh + costParams.batteryOpexPerKWhYear * costParams.amortizationYears) * 1000;
+      return delta * (costParams.batteryCostPerKWh * crf + costParams.batteryOpexPerKWhYear) * costParams.amortizationYears * 1000;
     case 'batteryPowerMW':
-      return delta * costParams.batteryPowerCostPerKW * 1000;
+      return delta * costParams.batteryPowerCostPerKW * crf * costParams.amortizationYears * 1000;
   }
 }
 
