@@ -254,30 +254,39 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
   let bestLcoe = evaluate(current).lcoe;
   const vars: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
 
+  // Try growing a variable, with battery coupling for zero-start.
+  // Returns the next value and any coupled battery variable info.
+  function growVar(varName: OptVar, cur: Record<OptVar, number>): {
+    nextVal: number;
+    coupled: { varName: OptVar; original: number } | null;
+  } {
+    const originalVal = cur[varName];
+    const nextVal = originalVal > 0 ? originalVal * GROWTH_RATE : (SEED[varName] ?? 1);
+    let coupled: { varName: OptVar; original: number } | null = null;
+
+    if (originalVal === 0) {
+      if (varName === 'batteryPowerMW' && cur.batteryCapacityMWh === 0) {
+        coupled = { varName: 'batteryCapacityMWh', original: 0 };
+        cur.batteryCapacityMWh = SEED.batteryCapacityMWh!;
+      } else if (varName === 'batteryCapacityMWh' && cur.batteryPowerMW === 0) {
+        coupled = { varName: 'batteryPowerMW', original: 0 };
+        cur.batteryPowerMW = SEED.batteryPowerMW!;
+      }
+    }
+
+    return { nextVal, coupled };
+  }
+
   // Round-robin greedy search: try one step in each variable,
   // keep if LCOE improves, repeat until no variable helps.
+  // When no single variable improves, speculatively grow each stalled
+  // variable and try others from that state (escapes coupled local optima).
   for (let iteration = 0; iteration < 1000; iteration++) {
     let anyProgress = false;
 
     for (const varName of vars) {
       const originalVal = current[varName];
-      const nextVal = originalVal > 0 ? originalVal * GROWTH_RATE : (SEED[varName] ?? 1);
-
-      // Battery power and capacity are coupled — one is useless without the other.
-      // When kick-starting a battery variable from zero, also seed the other one.
-      let otherBatteryVar: OptVar | null = null;
-      let otherBatteryOriginal = 0;
-      if (originalVal === 0) {
-        if (varName === 'batteryPowerMW' && current.batteryCapacityMWh === 0) {
-          otherBatteryVar = 'batteryCapacityMWh';
-          otherBatteryOriginal = 0;
-          current.batteryCapacityMWh = SEED.batteryCapacityMWh!;
-        } else if (varName === 'batteryCapacityMWh' && current.batteryPowerMW === 0) {
-          otherBatteryVar = 'batteryPowerMW';
-          otherBatteryOriginal = 0;
-          current.batteryPowerMW = SEED.batteryPowerMW!;
-        }
-      }
+      const { nextVal, coupled } = growVar(varName, current);
 
       current[varName] = nextVal;
       const result = evaluate(current);
@@ -287,13 +296,53 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
         anyProgress = true;
       } else {
         current[varName] = originalVal; // revert
-        if (otherBatteryVar) current[otherBatteryVar] = otherBatteryOriginal;
+        if (coupled) current[coupled.varName] = coupled.original;
       }
 
       if (result.backupMWh === 0) break; // physical ceiling
     }
 
-    if (!anyProgress) break;
+    if (!anyProgress) {
+      // Speculative phase: for each variable, tentatively grow it and try
+      // all other variables from that new state. Escapes plateaus where
+      // e.g. solar alone doesn't help but solar + battery does.
+      let specProgress = false;
+
+      for (const leadVar of vars) {
+        const savedState = { ...current };
+        const { nextVal: leadNext } = growVar(leadVar, current);
+        current[leadVar] = leadNext;
+
+        // Try growing other variables from the speculative state
+        let comboImproved = false;
+        for (const follower of vars) {
+          if (follower === leadVar) continue;
+          const followerOriginal = current[follower];
+          const { nextVal: followerNext, coupled: followerCoupled } = growVar(follower, current);
+          current[follower] = followerNext;
+
+          const result = evaluate(current);
+          if (result.lcoe < bestLcoe) {
+            bestLcoe = result.lcoe;
+            comboImproved = true;
+            // Keep this improvement, continue trying more followers
+          } else {
+            current[follower] = followerOriginal;
+            if (followerCoupled) current[followerCoupled.varName] = followerCoupled.original;
+          }
+        }
+
+        if (comboImproved) {
+          specProgress = true;
+          break; // Found a productive speculative branch, return to main loop
+        } else {
+          // Revert speculative lead variable
+          Object.assign(current, savedState);
+        }
+      }
+
+      if (!specProgress) break; // Truly stuck
+    }
 
     if (iteration % 10 === 0) {
       onProgress?.(iteration, 1000, bestLcoe, current);
