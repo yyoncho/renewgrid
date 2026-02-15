@@ -170,13 +170,13 @@ describe('LCOE', () => {
   });
 });
 
-type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
+type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh' | 'backupPowerMW';
 
 describe('sweepVariable', () => {
   it('stays at lower bound when any increase worsens LCOE', () => {
     // LCOE increases with scale, backup decreases — but ceiling stops it
     const current: Record<OptVar, number> = {
-      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0,
+      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0, backupPowerMW: 0,
     };
     const evaluate = (v: Record<OptVar, number>): SweepEvalResult => ({
       lcoe: v.solarScale * 100,     // monotonically increasing
@@ -191,7 +191,7 @@ describe('sweepVariable', () => {
     // LCOE dips around solarScale=5, then rises
     // Backup decreases steadily but doesn't reach zero until scale > 10
     const current: Record<OptVar, number> = {
-      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0,
+      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0, backupPowerMW: 0,
     };
     const evaluate = (v: Record<OptVar, number>): SweepEvalResult => ({
       lcoe: (v.solarScale - 5) ** 2 + 10,
@@ -206,7 +206,7 @@ describe('sweepVariable', () => {
 
   it('stops at physical ceiling when backup reaches zero', () => {
     const current: Record<OptVar, number> = {
-      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0,
+      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0, backupPowerMW: 0,
     };
     // LCOE always improves but backup hits 0 at scale=3
     const evaluate = (v: Record<OptVar, number>): SweepEvalResult => ({
@@ -221,7 +221,7 @@ describe('sweepVariable', () => {
 
   it('handles zero-start battery with seed value', () => {
     const current: Record<OptVar, number> = {
-      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0,
+      windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0, backupPowerMW: 0,
     };
     // Optimum around 5000 MWh, backup decreases rapidly with more battery
     const evaluate = (v: Record<OptVar, number>): SweepEvalResult => ({
@@ -576,8 +576,9 @@ describe('optimizer LCOE minimization', () => {
 });
 
 describe('optimizer with zero gas CAPEX', () => {
-  it('produces zero backup when backupCapexPerKW is 0', () => {
+  it('builds backup when backupCapexPerKW is 0 (free capacity)', () => {
     // 24 hours: demand 1000 MW, only 500 MW solar → gap requires backup
+    // With free CAPEX, optimizer should build backup to cover the gap
     const data: HourlyRecord[] = Array.from({ length: 24 }, (_, i) =>
       makeHour(`2025-01-01T${String(i).padStart(2, '0')}:00`, 1000, { solar: 500 }),
     );
@@ -616,8 +617,10 @@ describe('optimizer with zero gas CAPEX', () => {
       historicalMinMWh: 0,
     });
 
-    expect(result.backupPowerMW).toBe(0);
-    expect(result.breakdown.backupCapex).toBe(0);
-    expect(result.breakdown.backupOpex).toBe(0);
+    // Free CAPEX → should build backup to cover the 500 MW gap
+    expect(result.backupPowerMW).toBeGreaterThan(0);
+    expect(result.breakdown.backupCapex).toBe(0); // CAPEX is 0 per kW
+    // Should have fuel cost for backup usage
+    expect(result.breakdown.backupOpex).toBeGreaterThan(0);
   });
 });

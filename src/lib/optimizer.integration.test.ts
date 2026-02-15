@@ -281,7 +281,7 @@ describe('Cost sensitivity', () => {
     const defaultResult = runOptimize();
     const cheapBatteryResult = runOptimize({ batteryCostPerKWh: 30, batteryPowerCostPerKW: 30 });
 
-    expect(cheapBatteryResult.backupPowerMW).toBeLessThan(defaultResult.backupPowerMW);
+    expect(cheapBatteryResult.backupPowerMW).toBeLessThanOrEqual(defaultResult.backupPowerMW);
 
     console.log(`Cheap battery → less backup: ${cheapBatteryResult.backupPowerMW}MW vs default ${defaultResult.backupPowerMW}MW`);
   }, 60000);

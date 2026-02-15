@@ -66,9 +66,8 @@ export function computeTotalCost(
   };
 }
 
-// Optimizer searches over renewables + battery; backup is derived as the
-// minimum gas capacity needed for zero unmet demand given those choices.
-type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
+// Optimizer searches over renewables + battery + backup.
+type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh' | 'backupPowerMW';
 const MAX_SWEEP_STEPS = 200;  // safety cap per variable per sweep
 const GROWTH_RATE = 1.1;      // 10% geometric growth per step
 
@@ -76,6 +75,7 @@ const GROWTH_RATE = 1.1;      // 10% geometric growth per step
 const SEED: Partial<Record<OptVar, number>> = {
   batteryCapacityMWh: 1500,
   batteryPowerMW: 500,
+  backupPowerMW: 1000,
 };
 
 export interface OptimizeConfig {
@@ -163,20 +163,22 @@ export function sweepVariable(
 }
 
 
-/** Fast path: derive backup and cost using preprocessed data (no per-hour allocation). */
-function deriveBackupAndCostFast(
+// Large penalty per MWh of unmet demand — ensures optimizer rejects configs with gaps
+const UNMET_PENALTY_PER_MWH = 1e6;
+
+/** Evaluate a configuration: simulate and compute cost. Unmet demand gets a massive LCOE penalty. */
+function evaluateConfig(
   values: Record<OptVar, number>,
   pre: PreprocessedData,
   baseSimParams: SimulatorParams,
   costParams: CostParams,
-  backupCap: number,
-): { backupPowerMW: number; cost: number; lcoe: number; breakdown: CostBreakdown; stats: SimStats } {
+): { cost: number; lcoe: number; breakdown: CostBreakdown; stats: SimStats } {
   const fp: FastSimParams = {
     windScale: values.windScale,
     solarScale: values.solarScale,
     batteryPowerMW: values.batteryPowerMW,
     batteryCapacityMWh: values.batteryCapacityMWh,
-    backupPowerMW: 0,
+    backupPowerMW: values.backupPowerMW,
   };
 
   const simParams: SimulatorParams = {
@@ -184,75 +186,60 @@ function deriveBackupAndCostFast(
     ...fp,
   };
 
-  // When gas CAPEX is 0, no backup is available
-  if (costParams.backupCapexPerKW <= 0) {
-    const stats = simulateFast(pre, fp);
-    const breakdown = computeTotalCost(
-      simParams, costParams,
-      stats.totalBackupMWh, stats.totalCurtailedMWh,
-      stats.totalUnmetMWh, stats.totalDemandMWh,
-      pre.length,
-    );
-    return { backupPowerMW: 0, cost: breakdown.totalCost, lcoe: breakdown.lcoe, breakdown, stats };
-  }
-
-  // Always derive the minimum backup needed to meet demand.
-  // Probe with unlimited backup to find peak gap.
-  fp.backupPowerMW = 1e9;
-  const probeStats = simulateFast(pre, fp);
-  const derivedBackup = Math.min(Math.ceil(probeStats.maxBackupGenMW), backupCap);
-
-  fp.backupPowerMW = derivedBackup;
-  const stats = derivedBackup < probeStats.maxBackupGenMW
-    ? simulateFast(pre, fp)
-    : probeStats;
-
-  // If renewables already cover everything, no backup needed
-  if (derivedBackup === 0) {
-    fp.backupPowerMW = 0;
-    const noBackupStats = simulateFast(pre, fp);
-    const breakdown = computeTotalCost(
-      { ...simParams, backupPowerMW: 0 }, costParams,
-      noBackupStats.totalBackupMWh, noBackupStats.totalCurtailedMWh,
-      noBackupStats.totalUnmetMWh, noBackupStats.totalDemandMWh,
-      pre.length,
-    );
-    return { backupPowerMW: 0, cost: breakdown.totalCost, lcoe: breakdown.lcoe, breakdown, stats: noBackupStats };
-  }
-
+  const stats = simulateFast(pre, fp);
   const breakdown = computeTotalCost(
-    { ...simParams, backupPowerMW: derivedBackup }, costParams,
+    simParams, costParams,
     stats.totalBackupMWh, stats.totalCurtailedMWh,
     stats.totalUnmetMWh, stats.totalDemandMWh,
     pre.length,
   );
-  return { backupPowerMW: derivedBackup, cost: breakdown.totalCost, lcoe: breakdown.lcoe, breakdown, stats };
+
+  // Hard constraint: penalize unmet demand heavily so optimizer avoids it
+  const penalty = stats.totalUnmetMWh > 0 ? stats.totalUnmetMWh * UNMET_PENALTY_PER_MWH : 0;
+  const penalizedLcoe = breakdown.lcoe + penalty;
+
+  return { cost: breakdown.totalCost, lcoe: penalizedLcoe, breakdown, stats };
 }
 
 export function optimize(config: OptimizeConfig): OptimizeResult {
   const { costParams, bounds, baseSimParams, data, hydroFilling, historicalMinMWh, onProgress } = config;
-  const backupCap = bounds.backupPowerMW[1];
 
   // Preprocess data once — avoids repeated date filtering, generation key
   // iteration, and object allocation on every evaluate() call.
   const pre = preprocessForOptimizer(data, baseSimParams, hydroFilling, historicalMinMWh);
 
   function evaluate(values: Record<OptVar, number>): SweepEvalResult {
-    const r = deriveBackupAndCostFast(values, pre, baseSimParams, costParams, backupCap);
+    const r = evaluateConfig(values, pre, baseSimParams, costParams);
     return { lcoe: r.lcoe, backupMWh: r.stats.totalBackupMWh };
   }
 
-  // Interleaved greedy search: try one step in each variable round-robin
-  // until no variable improves. This handles coupled variables naturally.
+  // Seed backup at peak power needed: probe with unlimited backup to find
+  // maxBackupGenMW, then let the optimizer shrink it as renewables/battery grow.
+  const probeValues: Record<OptVar, number> = {
+    windScale: bounds.windScale[0],
+    solarScale: bounds.solarScale[0],
+    batteryPowerMW: bounds.batteryPowerMW[0],
+    batteryCapacityMWh: bounds.batteryCapacityMWh[0],
+    backupPowerMW: 1e9, // unlimited backup for probing
+  };
+  const probeResult = evaluateConfig(probeValues, pre, baseSimParams, costParams);
+  const peakBackupNeeded = Math.ceil(probeResult.stats.maxBackupGenMW);
+  // Clamp to bounds
+  const seedBackup = Math.min(
+    Math.max(peakBackupNeeded, bounds.backupPowerMW[0]),
+    bounds.backupPowerMW[1],
+  );
+
   const current: Record<OptVar, number> = {
     windScale: bounds.windScale[0],
     solarScale: bounds.solarScale[0],
     batteryPowerMW: bounds.batteryPowerMW[0],
     batteryCapacityMWh: bounds.batteryCapacityMWh[0],
+    backupPowerMW: seedBackup,
   };
 
   let bestLcoe = evaluate(current).lcoe;
-  const vars: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
+  const vars: OptVar[] = ['backupPowerMW', 'windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
 
   // Try growing a variable, with battery coupling for zero-start.
   // Returns the next value and any coupled battery variable info.
@@ -277,7 +264,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     return { nextVal, coupled };
   }
 
-  // Round-robin greedy search: try one step in each variable,
+  // Round-robin greedy search: try growing and shrinking each variable,
   // keep if LCOE improves, repeat until no variable helps.
   // When no single variable improves, speculatively grow each stalled
   // variable and try others from that state (escapes coupled local optima).
@@ -286,20 +273,36 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
 
     for (const varName of vars) {
       const originalVal = current[varName];
-      const { nextVal, coupled } = growVar(varName, current);
+      const lo = varName === 'windScale' || varName === 'solarScale'
+        ? bounds[varName][0] : 0;
 
+      // Try growing
+      const { nextVal, coupled } = growVar(varName, current);
       current[varName] = nextVal;
-      const result = evaluate(current);
+      let result = evaluate(current);
 
       if (result.lcoe < bestLcoe) {
         bestLcoe = result.lcoe;
         anyProgress = true;
       } else {
-        current[varName] = originalVal; // revert
+        current[varName] = originalVal; // revert grow
         if (coupled) current[coupled.varName] = coupled.original;
-      }
 
-      if (result.backupMWh === 0) break; // physical ceiling
+        // Try shrinking (if above lower bound)
+        if (originalVal > lo) {
+          const shrunkVal = originalVal / GROWTH_RATE;
+          const newVal = shrunkVal <= lo * 1.01 ? lo : shrunkVal;
+          current[varName] = newVal;
+          result = evaluate(current);
+
+          if (result.lcoe < bestLcoe) {
+            bestLcoe = result.lcoe;
+            anyProgress = true;
+          } else {
+            current[varName] = originalVal; // revert shrink
+          }
+        }
+      }
     }
 
     if (!anyProgress) {
@@ -349,14 +352,14 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     }
   }
 
-  const final = deriveBackupAndCostFast(current, pre, baseSimParams, costParams, backupCap);
+  const final = evaluateConfig(current, pre, baseSimParams, costParams);
 
   return {
     windScale: Math.round(current.windScale * 10) / 10,
     solarScale: Math.round(current.solarScale * 10) / 10,
     batteryPowerMW: Math.round(current.batteryPowerMW),
     batteryCapacityMWh: Math.round(current.batteryCapacityMWh),
-    backupPowerMW: final.backupPowerMW,
+    backupPowerMW: Math.round(current.backupPowerMW),
     totalCost: final.breakdown.totalCost,
     breakdown: final.breakdown,
   };
