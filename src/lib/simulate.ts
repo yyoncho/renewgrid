@@ -293,12 +293,11 @@ export function simulate(
               }
             }
           }
-          // Spare backup charges battery — only enough to cover measured shortfall
-          if (backupForGap > 0 && backupForGap < params.backupPowerMW) {
-            const spareBackup = params.backupPowerMW - backupForGap;
+          // Spare backup charges battery — use all spare capacity to fill battery
+          const spareBackup = params.backupPowerMW - backupForGap;
+          if (spareBackup > 0) {
             const roomNow = params.batteryCapacityMWh - batterySOC;
-            const neededCharge = unmetMWh / BATTERY_EFFICIENCY;
-            const chargeFromBackup = Math.min(spareBackup, params.batteryPowerMW, roomNow / BATTERY_EFFICIENCY, neededCharge);
+            const chargeFromBackup = Math.min(spareBackup, params.batteryPowerMW, roomNow / BATTERY_EFFICIENCY);
             if (chargeFromBackup > 0) {
               backupGen += chargeFromBackup;
               batterySOC += chargeFromBackup * BATTERY_EFFICIENCY;
@@ -387,16 +386,30 @@ export function simulate(
       }
 
       unmetDemand = Math.max(0, gap);
-    } else {
-      // Excess: charge battery → pump hydro → curtail
+    } else if (gap <= 0 && params.batteryCapacityMWh > 0 && batterySOC < params.batteryCapacityMWh) {
+      // Surplus hour — but check if unmet demand is coming. If so, start backup to pre-charge battery.
+      const { unmetMWh } = lookAhead72hRegular(idx, batterySOC, hydroSOC);
+      if (unmetMWh > 0 && params.backupPowerMW > 0) {
+        const roomNow = params.batteryCapacityMWh - batterySOC;
+        const chargeFromBackup = Math.min(params.backupPowerMW, params.batteryPowerMW, roomNow / BATTERY_EFFICIENCY);
+        if (chargeFromBackup > 0) {
+          backupGen = chargeFromBackup;
+          batterySOC += chargeFromBackup * BATTERY_EFFICIENCY;
+          batteryChargeIn += chargeFromBackup;
+        }
+      }
+    }
+
+    if (gap <= 0) {
+      // Excess: charge battery from renewables → pump hydro → curtail
       let excess = -gap;
 
-      // Charge battery
+      // Charge battery (account for any charging already done from backup)
       const batteryRoom = params.batteryCapacityMWh - batterySOC;
       const batteryCharge = Math.min(excess, batteryRoom / BATTERY_EFFICIENCY);
       if (batteryCharge > 0) {
         batterySOC += batteryCharge * BATTERY_EFFICIENCY;
-        batteryChargeIn = batteryCharge;
+        batteryChargeIn += batteryCharge;
         excess -= batteryCharge;
       }
 
@@ -587,11 +600,13 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
   function lookAhead72h(idx: number, batSOC: number, hydSOC: number): {
     backupUsed: boolean;
     unmetMWh: number;
+    peakBackupMW: number;
   } {
     let s = batSOC;
     let h = hydSOC;
     let backupUsed = false;
     let unmetMWh = 0;
+    let peakBackupMW = 0;
     const endIdx = Math.min(idx + LOOKAHEAD_HOURS, n);
     for (let j = idx; j < endIdx; j++) {
       const hydroGen = hydroActive ? pre.baseHydroDispatchable[j]! : 0;
@@ -613,7 +628,10 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
         if (g > 0) {
           const bg = Math.min(g, fp.backupPowerMW);
           g -= bg;
-          if (bg > 0) backupUsed = true;
+          if (bg > 0) {
+            backupUsed = true;
+            if (bg > peakBackupMW) peakBackupMW = bg;
+          }
         }
         if (g > 0) unmetMWh += g;
       } else {
@@ -624,7 +642,7 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
         s += charge * BATTERY_EFFICIENCY;
       }
     }
-    return { backupUsed, unmetMWh };
+    return { backupUsed, unmetMWh, peakBackupMW };
   }
 
   // Look-ahead helper: can battery alone cover 72h? (for hydro priority decision)
@@ -697,12 +715,11 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
               }
             }
           }
-          // 4. Spare backup charges battery — only enough to cover measured shortfall
-          if (backupForGap > 0 && backupForGap < fp.backupPowerMW) {
-            const spareBackup = fp.backupPowerMW - backupForGap;
+          // 4. Spare backup charges battery — use all spare capacity
+          const spareBackup = fp.backupPowerMW - backupForGap;
+          if (spareBackup > 0) {
             const roomNow = fp.batteryCapacityMWh - batterySOC;
-            const neededCharge = unmetMWh / BATTERY_EFFICIENCY; // MWh of input needed
-            const chargeFromBackup = Math.min(spareBackup, fp.batteryPowerMW, roomNow / BATTERY_EFFICIENCY, neededCharge);
+            const chargeFromBackup = Math.min(spareBackup, fp.batteryPowerMW, roomNow / BATTERY_EFFICIENCY);
             if (chargeFromBackup > 0) {
               backupGen += chargeFromBackup;
               batterySOC += chargeFromBackup * BATTERY_EFFICIENCY;
@@ -785,6 +802,35 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
       }
 
       unmetDemand = Math.max(0, gap);
+    } else if (gap <= 0 && fp.batteryCapacityMWh > 0 && batterySOC < fp.batteryCapacityMWh) {
+      // Surplus hour — check if unmet demand is coming. If so, start backup to pre-charge battery.
+      const { unmetMWh: futureUnmet } = lookAhead72h(idx, batterySOC, hydroSOC);
+      if (futureUnmet > 0 && fp.backupPowerMW > 0) {
+        const roomNow = fp.batteryCapacityMWh - batterySOC;
+        const chargeFromBackup = Math.min(fp.backupPowerMW, fp.batteryPowerMW, roomNow / BATTERY_EFFICIENCY);
+        if (chargeFromBackup > 0) {
+          backupGen = chargeFromBackup;
+          batterySOC += chargeFromBackup * BATTERY_EFFICIENCY;
+        }
+      }
+      // Still handle surplus: charge battery from renewables, pump hydro, curtail
+      let excess = -gap;
+      const batteryRoom = fp.batteryCapacityMWh - batterySOC;
+      const batteryCharge = Math.min(excess, batteryRoom / BATTERY_EFFICIENCY);
+      if (batteryCharge > 0) {
+        batterySOC += batteryCharge * BATTERY_EFFICIENCY;
+        excess -= batteryCharge;
+      }
+      if (excess > 0 && hydroActive && hydroPumpPowerMW > 0) {
+        const hRoom = hydroCapMWh - hydroSOC;
+        const pumpIn = Math.min(excess, hydroPumpPowerMW, hRoom / hydroPumpEfficiency);
+        if (pumpIn > 0) {
+          hydroSOC += pumpIn * hydroPumpEfficiency;
+          totalHydroPumpedMWh += pumpIn;
+          excess -= pumpIn;
+        }
+      }
+      totalCurtailedMWh += excess;
     } else {
       let excess = -gap;
 
