@@ -168,6 +168,18 @@ export function simulate(
     return { t: hour.t, demand, generation, totalGen, hydroDispatchableGen };
   });
 
+  // Look-ahead: check if any upcoming hour has a raw gap exceeding backup capacity
+  function hasUpcomingBackupShortfallLookAhead(idx: number): boolean {
+    const endIdx = Math.min(idx + LOOKAHEAD_HOURS, precomputed.length);
+    for (let j = idx + 1; j < endIdx; j++) {
+      const p = precomputed[j]!;
+      const hydroGen = hydroCapMWh > 0 ? p.hydroDispatchableGen : 0;
+      const rawGap = p.demand - (p.totalGen - hydroGen);
+      if (rawGap > params.backupPowerMW) return true;
+    }
+    return false;
+  }
+
   // --- Look-ahead: simulate battery SOC forward to check if it can handle the window ---
   function canBatteryCoverLookAhead(idx: number, currentBatterySOC: number): boolean {
     const endIdx = Math.min(idx + LOOKAHEAD_HOURS, precomputed.length);
@@ -216,16 +228,66 @@ export function simulate(
     let hydroDispatch = 0;
     let hydroPumpedIn = 0;
     let backupGen = 0;
+    let backupForGap = 0;  // backup used to fill demand gap only (excludes battery charging)
     let curtailed = 0;
     let unmetDemand = 0;
 
     if (gap > 0) {
-      // Look-ahead: simulate battery forward — can it handle the next 72h
-      // including daily recharge cycles?
       const batteryCanCover = canBatteryCoverLookAhead(idx, batterySOC);
+      const upcomingShortfall = hasUpcomingBackupShortfallLookAhead(idx);
 
-      if (batteryCanCover || !hydroDisplacementActive) {
-        // Battery can handle upcoming deficits — use battery, preserve hydro
+      if (upcomingShortfall) {
+        // Upcoming peak exceeds backup capacity — preserve battery for that peak.
+        // Use hydro + backup for current gap; pre-charge battery with spare capacity.
+
+        // 1. Dispatch hydro first
+        if (hydroDisplacementActive && hydroSOC > 0) {
+          const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
+          hydroDispatch = hd;
+          hydroSOC -= hd;
+          gap -= hd;
+        }
+
+        // 2. Backup covers remaining gap (no battery discharge)
+        if (gap > 0) {
+          const bg = Math.min(gap, params.backupPowerMW);
+          backupGen = bg;
+          backupForGap = bg;
+          gap -= bg;
+        }
+
+        // 3. Pre-charge battery from spare backup + spare hydro
+        if (batterySOC < params.batteryCapacityMWh) {
+          const batteryRoom = params.batteryCapacityMWh - batterySOC;
+
+          // Spare backup charges battery
+          if (backupForGap > 0 && backupForGap < params.backupPowerMW) {
+            const spareBackup = params.backupPowerMW - backupForGap;
+            const chargeFromBackup = Math.min(spareBackup, params.batteryPowerMW, batteryRoom / BATTERY_EFFICIENCY);
+            if (chargeFromBackup > 0) {
+              backupGen += chargeFromBackup;
+              batterySOC += chargeFromBackup * BATTERY_EFFICIENCY;
+              batteryChargeIn += chargeFromBackup;
+            }
+          }
+
+          // Spare hydro charges battery
+          if (hydroDisplacementActive && hydroSOC > 0) {
+            const sparePower = params.hydroPowerMW - hydroDispatch;
+            if (sparePower > 0) {
+              const roomNow = params.batteryCapacityMWh - batterySOC;
+              const chargeFromHydro = Math.min(sparePower, hydroSOC, roomNow / BATTERY_EFFICIENCY);
+              if (chargeFromHydro > 0) {
+                hydroDispatch += chargeFromHydro;
+                hydroSOC -= chargeFromHydro;
+                batterySOC += chargeFromHydro * BATTERY_EFFICIENCY;
+                batteryChargeIn += chargeFromHydro;
+              }
+            }
+          }
+        }
+      } else if (batteryCanCover || !hydroDisplacementActive) {
+        // Normal: battery can sustain 72h — use battery first, preserve hydro
         const bd = Math.min(gap, params.batteryPowerMW, batterySOC);
         batteryDischarge = bd;
         batterySOC -= bd;
@@ -237,8 +299,15 @@ export function simulate(
           hydroSOC -= hd;
           gap -= hd;
         }
+
+        if (gap > 0) {
+          const bg = Math.min(gap, params.backupPowerMW);
+          backupGen = bg;
+          backupForGap = bg;
+          gap -= bg;
+        }
       } else {
-        // Battery can't cover upcoming deficits — bring in hydro
+        // Battery can't cover 72h ahead — use hydro first, then battery
         if (hydroSOC > 0) {
           const hd = Math.min(gap, params.hydroPowerMW, hydroSOC);
           hydroDispatch = hd;
@@ -253,16 +322,12 @@ export function simulate(
           gap -= bd;
         }
 
-        // Use spare hydro power to charge batteries for upcoming peaks
-        // where hydro's power rate alone won't be enough
+        // Hydro-to-battery transfer
         if (batteryDischarge === 0 && hydroSOC > 0) {
           const sparePower = params.hydroPowerMW - hydroDispatch;
           if (sparePower > 0) {
             const batteryRoom = params.batteryCapacityMWh - batterySOC;
-            const chargeRate = Math.min(
-              sparePower, hydroSOC,
-              batteryRoom / BATTERY_EFFICIENCY,
-            );
+            const chargeRate = Math.min(sparePower, hydroSOC, batteryRoom / BATTERY_EFFICIENCY);
             if (chargeRate > 0) {
               hydroDispatch += chargeRate;
               hydroSOC -= chargeRate;
@@ -271,12 +336,13 @@ export function simulate(
             }
           }
         }
-      }
 
-      if (gap > 0) {
-        const bg = Math.min(gap, params.backupPowerMW);
-        backupGen = bg;
-        gap -= bg;
+        if (gap > 0) {
+          const bg = Math.min(gap, params.backupPowerMW);
+          backupGen = bg;
+          backupForGap = bg;
+          gap -= bg;
+        }
       }
 
       unmetDemand = Math.max(0, gap);
@@ -314,7 +380,8 @@ export function simulate(
     totalCurtailedMWh += curtailed;
     totalBackupMWh += backupGen;
     if (backupGen > 0) hoursWithBackup++;
-    if (backupGen > maxBackupGenMW) { maxBackupGenMW = backupGen; maxBackupTimestamp = pre.t; }
+    // Track peak based on gap-filling only (determines required backup capacity)
+    if (backupForGap > maxBackupGenMW) { maxBackupGenMW = backupForGap; maxBackupTimestamp = pre.t; }
     if (unmetDemand > 0) hoursWithUnmet++;
     if (unmetDemand > maxUnmetMW) { maxUnmetMW = unmetDemand; maxUnmetTimestamp = pre.t; }
 
@@ -474,6 +541,18 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
   let totalHydroSavedMWh = 0;
   let totalHydroPumpedMWh = 0;
 
+  // Look-ahead: check if any upcoming hour has a raw gap exceeding backup capacity.
+  // If so, pre-charging battery/hydro now will help cover those future peaks.
+  function hasUpcomingBackupShortfall(idx: number): boolean {
+    const endIdx = Math.min(idx + LOOKAHEAD_HOURS, n);
+    for (let j = idx + 1; j < endIdx; j++) {
+      const hydroGen = hydroActive ? pre.baseHydroDispatchable[j]! : 0;
+      const rawGap = pre.demand[j]! - (totalGen[j]! - hydroGen);
+      if (rawGap > fp.backupPowerMW) return true;
+    }
+    return false;
+  }
+
   // Look-ahead helper (inline for performance)
   function canBatteryCover(idx: number, soc: number): boolean {
     const endIdx = Math.min(idx + LOOKAHEAD_HOURS, n);
@@ -510,12 +589,61 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
     let batteryDischarge = 0;
     let hydroDispatch = 0;
     let backupGen = 0;
+    let backupForGap = 0;  // backup used to fill demand gap only (excludes battery charging)
     let unmetDemand = 0;
 
     if (gap > 0) {
       const batteryCanCover = canBatteryCover(idx, batterySOC);
+      const upcomingShortfall = hasUpcomingBackupShortfall(idx);
 
-      if (batteryCanCover || !hydroActive) {
+      if (upcomingShortfall) {
+        // Upcoming peak exceeds backup capacity — preserve battery for that peak.
+        // Use hydro + backup for current gap; pre-charge battery with spare capacity.
+
+        // 1. Dispatch hydro first
+        if (hydroActive && hydroSOC > 0) {
+          const hd = Math.min(gap, hydroPowerMW, hydroSOC);
+          hydroDispatch = hd;
+          hydroSOC -= hd;
+          gap -= hd;
+        }
+
+        // 2. Backup covers remaining gap (no battery discharge)
+        if (gap > 0) {
+          backupGen = Math.min(gap, fp.backupPowerMW);
+          backupForGap = backupGen;
+          gap -= backupGen;
+        }
+
+        // 3. Pre-charge battery from spare backup + spare hydro
+        if (batterySOC < fp.batteryCapacityMWh) {
+          const batteryRoom = fp.batteryCapacityMWh - batterySOC;
+
+          // Spare backup charges battery
+          if (backupForGap > 0 && backupForGap < fp.backupPowerMW) {
+            const spareBackup = fp.backupPowerMW - backupForGap;
+            const chargeFromBackup = Math.min(spareBackup, fp.batteryPowerMW, batteryRoom / BATTERY_EFFICIENCY);
+            if (chargeFromBackup > 0) {
+              backupGen += chargeFromBackup;
+              batterySOC += chargeFromBackup * BATTERY_EFFICIENCY;
+            }
+          }
+
+          // Spare hydro charges battery
+          if (hydroActive && hydroSOC > 0) {
+            const sparePower = hydroPowerMW - hydroDispatch;
+            if (sparePower > 0) {
+              const roomNow = fp.batteryCapacityMWh - batterySOC;
+              const chargeFromHydro = Math.min(sparePower, hydroSOC, roomNow / BATTERY_EFFICIENCY);
+              if (chargeFromHydro > 0) {
+                hydroSOC -= chargeFromHydro;
+                batterySOC += chargeFromHydro * BATTERY_EFFICIENCY;
+              }
+            }
+          }
+        }
+      } else if (batteryCanCover || !hydroActive) {
+        // Normal: battery can sustain 72h — use battery first, preserve hydro
         const bd = Math.min(gap, fp.batteryPowerMW, batterySOC);
         batteryDischarge = bd;
         batterySOC -= bd;
@@ -527,7 +655,14 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
           hydroSOC -= hd;
           gap -= hd;
         }
+
+        if (gap > 0) {
+          backupGen = Math.min(gap, fp.backupPowerMW);
+          backupForGap = backupGen;
+          gap -= backupGen;
+        }
       } else {
+        // Battery can't cover 72h ahead — use hydro first, then battery
         if (hydroSOC > 0) {
           const hd = Math.min(gap, hydroPowerMW, hydroSOC);
           hydroDispatch = hd;
@@ -554,11 +689,12 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
             }
           }
         }
-      }
 
-      if (gap > 0) {
-        backupGen = Math.min(gap, fp.backupPowerMW);
-        gap -= backupGen;
+        if (gap > 0) {
+          backupGen = Math.min(gap, fp.backupPowerMW);
+          backupForGap = backupGen;
+          gap -= backupGen;
+        }
       }
 
       unmetDemand = Math.max(0, gap);
@@ -591,7 +727,8 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
     totalBackupMWh += backupGen;
     if (backupGen > 0) {
       hoursWithBackup++;
-      if (backupGen > maxBackupGenMW) { maxBackupGenMW = backupGen; maxBackupTimestamp = pre.timestamps[idx]!; }
+      // Track peak based on gap-filling only (determines required backup capacity)
+      if (backupForGap > maxBackupGenMW) { maxBackupGenMW = backupForGap; maxBackupTimestamp = pre.timestamps[idx]!; }
     }
     if (unmetDemand > 0) {
       hoursWithUnmet++;

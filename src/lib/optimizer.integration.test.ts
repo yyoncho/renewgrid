@@ -225,3 +225,76 @@ describe('Optimizer integration tests with real data', () => {
     expect(isFinite(result.totalCost)).toBe(true);
   }, 30000);
 });
+
+describe('Cost sensitivity', () => {
+  function runOptimize(costOverrides: Partial<typeof DEFAULT_COST_PARAMS> = {}) {
+    const { yearData, hydroStats } = loadTestData();
+    const simParams = {
+      ...DEFAULT_PARAMS,
+      replaceNuclear: true,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+    };
+    return optimize({
+      costParams: { ...DEFAULT_COST_PARAMS, ...costOverrides },
+      bounds: DEFAULT_BOUNDS,
+      baseSimParams: simParams,
+      data: yearData.data,
+      hydroFilling: yearData.hydroFilling,
+      historicalMinMWh: hydroStats.minFillingMWh,
+    });
+  }
+
+  it('cheaper wind leads to more wind build-out', () => {
+    const defaultResult = runOptimize();
+    const cheapWindResult = runOptimize({ windCostPerKW: 200 });
+
+    expect(cheapWindResult.windScale).toBeGreaterThan(defaultResult.windScale);
+    expect(cheapWindResult.breakdown.lcoe).toBeLessThanOrEqual(defaultResult.breakdown.lcoe);
+
+    console.log(`Cheap wind: wind ${cheapWindResult.windScale}× vs default ${defaultResult.windScale}×, LCOE ${cheapWindResult.breakdown.lcoe.toFixed(1)} vs ${defaultResult.breakdown.lcoe.toFixed(1)}`);
+  }, 60000);
+
+  it('cheaper solar leads to more solar build-out', () => {
+    const defaultResult = runOptimize();
+    const cheapSolarResult = runOptimize({ solarCostPerKW: 100 });
+
+    expect(cheapSolarResult.solarScale).toBeGreaterThan(defaultResult.solarScale);
+    expect(cheapSolarResult.breakdown.lcoe).toBeLessThanOrEqual(defaultResult.breakdown.lcoe);
+
+    console.log(`Cheap solar: solar ${cheapSolarResult.solarScale}× vs default ${defaultResult.solarScale}×, LCOE ${cheapSolarResult.breakdown.lcoe.toFixed(1)} vs ${defaultResult.breakdown.lcoe.toFixed(1)}`);
+  }, 60000);
+
+  it('cheaper battery leads to more battery build-out', () => {
+    const defaultResult = runOptimize();
+    const cheapBatteryResult = runOptimize({ batteryCostPerKWh: 30, batteryPowerCostPerKW: 30 });
+
+    expect(cheapBatteryResult.batteryCapacityMWh).toBeGreaterThan(defaultResult.batteryCapacityMWh);
+    expect(cheapBatteryResult.breakdown.lcoe).toBeLessThanOrEqual(defaultResult.breakdown.lcoe);
+
+    console.log(`Cheap battery: ${cheapBatteryResult.batteryPowerMW}MW/${cheapBatteryResult.batteryCapacityMWh}MWh vs default ${defaultResult.batteryPowerMW}MW/${defaultResult.batteryCapacityMWh}MWh, LCOE ${cheapBatteryResult.breakdown.lcoe.toFixed(1)} vs ${defaultResult.breakdown.lcoe.toFixed(1)}`);
+  }, 60000);
+
+  it('cheaper backup leads to less renewables build-out', () => {
+    const defaultResult = runOptimize();
+    const cheapBackupResult = runOptimize({ backupCostPerMWh: 20 });
+
+    const defaultRenewables = defaultResult.windScale + defaultResult.solarScale;
+    const cheapRenewables = cheapBackupResult.windScale + cheapBackupResult.solarScale;
+    expect(cheapRenewables).toBeLessThanOrEqual(defaultRenewables);
+
+    console.log(`Cheap backup: renewables ${cheapRenewables.toFixed(1)}× vs default ${defaultRenewables.toFixed(1)}×, LCOE ${cheapBackupResult.breakdown.lcoe.toFixed(1)} vs ${defaultResult.breakdown.lcoe.toFixed(1)}`);
+  }, 60000);
+
+  it('cheap solar + cheap battery together yields significantly lower LCOE', () => {
+    const defaultResult = runOptimize();
+    const cheapComboResult = runOptimize({ solarCostPerKW: 100, batteryCostPerKWh: 30, batteryPowerCostPerKW: 30 });
+
+    // At least 20% lower LCOE
+    expect(cheapComboResult.breakdown.lcoe).toBeLessThan(defaultResult.breakdown.lcoe * 0.8);
+    expect(cheapComboResult.breakdown.lcoe).toBeGreaterThan(0);
+    expect(isFinite(cheapComboResult.breakdown.lcoe)).toBe(true);
+
+    console.log(`Cheap solar+battery combo: LCOE ${cheapComboResult.breakdown.lcoe.toFixed(1)} vs default ${defaultResult.breakdown.lcoe.toFixed(1)} (${((1 - cheapComboResult.breakdown.lcoe / defaultResult.breakdown.lcoe) * 100).toFixed(0)}% reduction)`);
+  }, 60000);
+});
