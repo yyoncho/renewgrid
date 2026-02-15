@@ -10,7 +10,7 @@ export function computeTotalCost(
   totalBackupMWh: number,
   totalCurtailedMWh = 0,
   totalUnmetMWh = 0,
-  totalRenewableDemandMWh = 0,  // Demand gap our renewable system needs to serve
+  totalDemandMWh = 0,  // Total system demand (for LCOE denominator)
   simHours = 8760,
 ): CostBreakdown {
   // simYears: how many years the simulation covers (for annualizing sim totals)
@@ -45,8 +45,8 @@ export function computeTotalCost(
   // Capacity payment revenue for gas turbine availability (annualized)
   const capacityRevenue = params.backupPowerMW * costParams.capacityPaymentPerKWYear * 1000 * costParams.amortizationYears;
   const totalCost = solarCapex + windCapex + solarOpex + windOpex + batteryCapex + batteryPowerCapex + batteryOpex + backupCapex + backupOpex - exportRevenue - capacityRevenue;
-  // LCOE: total lifetime cost / useful energy served (renewable demand minus unmet)
-  const annualServedMWh = Math.max(0, totalRenewableDemandMWh - totalUnmetMWh) / simYears;
+  // LCOE: total lifetime cost / total energy actually served to consumers
+  const annualServedMWh = Math.max(0, totalDemandMWh - totalUnmetMWh) / simYears;
   const lifetimeServedMWh = annualServedMWh * costParams.amortizationYears;
   const lcoe = lifetimeServedMWh > 0 ? totalCost / lifetimeServedMWh : (totalCost > 0 ? Infinity : 0);
   return {
@@ -69,7 +69,6 @@ export function computeTotalCost(
 // Optimizer searches over renewables + battery; backup is derived as the
 // minimum gas capacity needed for zero unmet demand given those choices.
 type OptVar = 'windScale' | 'solarScale' | 'batteryPowerMW' | 'batteryCapacityMWh';
-const SWEEP_PASSES = 3;       // passes to handle variable coupling
 const MAX_SWEEP_STEPS = 200;  // safety cap per variable per sweep
 const GROWTH_RATE = 1.1;      // 10% geometric growth per step
 
@@ -113,10 +112,9 @@ export function sweepVariable(
   current: Record<OptVar, number>,
   lo: number,
   evaluate: (values: Record<OptVar, number>) => SweepEvalResult,
-  costParams: CostParams,
-  simHours: number,
+  _costParams: CostParams,
+  _simHours: number,
 ): void {
-  const simYears = Math.max(1, simHours / 8760);
   let bestLcoe = Infinity;
   let bestVal = lo;
 
@@ -164,29 +162,6 @@ export function sweepVariable(
   current[varName] = bestVal;
 }
 
-/** Calculate marginal CAPEX for incrementing a variable (uses CRF for annualization). */
-function calculateMarginalCapex(
-  varName: OptVar,
-  currentVal: number,
-  nextVal: number,
-  costParams: CostParams,
-): number {
-  const delta = nextVal - currentVal;
-  const i = costParams.discountRate;
-  const n = costParams.amortizationYears;
-  const crf = i > 0 ? (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1) : 1 / n;
-
-  switch (varName) {
-    case 'solarScale':
-      return delta * costParams.installedSolarMW * costParams.solarCostPerKW * crf * costParams.amortizationYears * 1000;
-    case 'windScale':
-      return delta * costParams.installedWindMW * costParams.windCostPerKW * crf * costParams.amortizationYears * 1000;
-    case 'batteryCapacityMWh':
-      return delta * costParams.batteryCostPerKWh * crf * costParams.amortizationYears * 1000;
-    case 'batteryPowerMW':
-      return delta * costParams.batteryPowerCostPerKW * crf * costParams.amortizationYears * 1000;
-  }
-}
 
 /** Fast path: derive backup and cost using preprocessed data (no per-hour allocation). */
 function deriveBackupAndCostFast(
@@ -215,63 +190,43 @@ function deriveBackupAndCostFast(
     const breakdown = computeTotalCost(
       simParams, costParams,
       stats.totalBackupMWh, stats.totalCurtailedMWh,
-      stats.totalUnmetMWh, stats.totalRenewableDemandMWh,
+      stats.totalUnmetMWh, stats.totalDemandMWh,
       pre.length,
     );
     return { backupPowerMW: 0, cost: breakdown.totalCost, lcoe: breakdown.lcoe, breakdown, stats };
   }
 
-  // Compare two options: use backup vs accept unmet demand, choose lower LCOE
-
-  // Option 1: Use zero backup, accept unmet demand
-  fp.backupPowerMW = 0;
-  const noBackupStats = simulateFast(pre, fp);
-  const noBackupBreakdown = computeTotalCost(
-    { ...simParams, backupPowerMW: 0 }, costParams,
-    noBackupStats.totalBackupMWh, noBackupStats.totalCurtailedMWh,
-    noBackupStats.totalUnmetMWh, noBackupStats.totalRenewableDemandMWh,
-    pre.length,
-  );
-
-  // Option 2: Derive minimum backup to cover peak gap
+  // Always derive the minimum backup needed to meet demand.
+  // Probe with unlimited backup to find peak gap.
   fp.backupPowerMW = 1e9;
   const probeStats = simulateFast(pre, fp);
   const derivedBackup = Math.min(Math.ceil(probeStats.maxBackupGenMW), backupCap);
 
   fp.backupPowerMW = derivedBackup;
-  const withBackupStats = derivedBackup < probeStats.maxBackupGenMW
+  const stats = derivedBackup < probeStats.maxBackupGenMW
     ? simulateFast(pre, fp)
     : probeStats;
-  const withBackupBreakdown = computeTotalCost(
+
+  // If renewables already cover everything, no backup needed
+  if (derivedBackup === 0) {
+    fp.backupPowerMW = 0;
+    const noBackupStats = simulateFast(pre, fp);
+    const breakdown = computeTotalCost(
+      { ...simParams, backupPowerMW: 0 }, costParams,
+      noBackupStats.totalBackupMWh, noBackupStats.totalCurtailedMWh,
+      noBackupStats.totalUnmetMWh, noBackupStats.totalDemandMWh,
+      pre.length,
+    );
+    return { backupPowerMW: 0, cost: breakdown.totalCost, lcoe: breakdown.lcoe, breakdown, stats: noBackupStats };
+  }
+
+  const breakdown = computeTotalCost(
     { ...simParams, backupPowerMW: derivedBackup }, costParams,
-    withBackupStats.totalBackupMWh, withBackupStats.totalCurtailedMWh,
-    withBackupStats.totalUnmetMWh, withBackupStats.totalRenewableDemandMWh,
+    stats.totalBackupMWh, stats.totalCurtailedMWh,
+    stats.totalUnmetMWh, stats.totalDemandMWh,
     pre.length,
   );
-
-  // Demand must be met - reject configurations with unmet demand unless backup fuel is absurdly expensive
-  const noBackupMeetsDemand = noBackupStats.totalUnmetMWh === 0;
-  const withBackupMeetsDemand = withBackupStats.totalUnmetMWh === 0;
-  const bothFinite = isFinite(noBackupBreakdown.lcoe) && isFinite(withBackupBreakdown.lcoe);
-
-  // Only skip backup when fuel is absurdly expensive (LCOE >10× higher than accepting unmet demand)
-  const backupAbsurdlyExpensive = bothFinite && withBackupBreakdown.lcoe > noBackupBreakdown.lcoe * 10;
-
-  // Priority: meet demand, unless backup fuel makes it absurdly expensive
-  if (withBackupMeetsDemand && !backupAbsurdlyExpensive) {
-    // Backup meets demand and is not absurdly expensive - use it
-    return { backupPowerMW: derivedBackup, cost: withBackupBreakdown.totalCost, lcoe: withBackupBreakdown.lcoe, breakdown: withBackupBreakdown, stats: withBackupStats };
-  } else if (noBackupMeetsDemand) {
-    // No backup needed or backup is absurdly expensive - use no backup
-    return { backupPowerMW: 0, cost: noBackupBreakdown.totalCost, lcoe: noBackupBreakdown.lcoe, breakdown: noBackupBreakdown, stats: noBackupStats };
-  } else {
-    // Failure: neither option meets demand - choose lower LCOE (closer to meeting demand)
-    const chooseNoBackup = noBackupBreakdown.lcoe < withBackupBreakdown.lcoe ||
-      (noBackupBreakdown.lcoe === withBackupBreakdown.lcoe && noBackupBreakdown.totalCost <= withBackupBreakdown.totalCost);
-    return chooseNoBackup
-      ? { backupPowerMW: 0, cost: noBackupBreakdown.totalCost, lcoe: noBackupBreakdown.lcoe, breakdown: noBackupBreakdown, stats: noBackupStats }
-      : { backupPowerMW: derivedBackup, cost: withBackupBreakdown.totalCost, lcoe: withBackupBreakdown.lcoe, breakdown: withBackupBreakdown, stats: withBackupStats };
-  }
+  return { backupPowerMW: derivedBackup, cost: breakdown.totalCost, lcoe: breakdown.lcoe, breakdown, stats };
 }
 
 export function optimize(config: OptimizeConfig): OptimizeResult {
@@ -296,58 +251,46 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     batteryCapacityMWh: bounds.batteryCapacityMWh[0],
   };
 
-  // Establish baseline: the "do nothing except backup" solution
-  const baselineEval = deriveBackupAndCostFast(current, pre, baseSimParams, costParams, backupCap);
-  const baselineLcoe = baselineEval.lcoe;
-  const baselineUnmetPct = baselineEval.stats.totalUnmetMWh / Math.max(1, baselineEval.stats.totalRenewableDemandMWh);
-
-  // Only enforce baseline constraint if baseline is reasonable (meets demand and uses non-absurd fuel cost)
-  // If baseline fails to meet demand or uses absurdly expensive fuel, just minimize LCOE
-  const backupFuelAbsurd = costParams.backupCostPerMWh > 10000; // >10k EUR/MWh is absurd
-  const baselineUnreliable = baselineUnmetPct > 0.5; // >50% unmet is unreliable
-  const enforceBaselineConstraint = !backupFuelAbsurd && !baselineUnreliable && isFinite(baselineLcoe);
-
-  let bestLcoe = baselineLcoe;
+  let bestLcoe = evaluate(current).lcoe;
   const vars: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
-  const simYears = Math.max(1, pre.length / 8760);
 
+  // Round-robin greedy search: try one step in each variable,
+  // keep if LCOE improves, repeat until no variable helps.
   for (let iteration = 0; iteration < 1000; iteration++) {
     let anyProgress = false;
-    const prevResult = evaluate(current);
 
-    // Try ONE step in each variable (round-robin)
     for (const varName of vars) {
       const originalVal = current[varName];
-      // For zero-start variables, use seed as first step
       const nextVal = originalVal > 0 ? originalVal * GROWTH_RATE : (SEED[varName] ?? 1);
 
-      // Try next value
+      // Battery power and capacity are coupled — one is useless without the other.
+      // When kick-starting a battery variable from zero, also seed the other one.
+      let otherBatteryVar: OptVar | null = null;
+      let otherBatteryOriginal = 0;
+      if (originalVal === 0) {
+        if (varName === 'batteryPowerMW' && current.batteryCapacityMWh === 0) {
+          otherBatteryVar = 'batteryCapacityMWh';
+          otherBatteryOriginal = 0;
+          current.batteryCapacityMWh = SEED.batteryCapacityMWh!;
+        } else if (varName === 'batteryCapacityMWh' && current.batteryPowerMW === 0) {
+          otherBatteryVar = 'batteryPowerMW';
+          otherBatteryOriginal = 0;
+          current.batteryPowerMW = SEED.batteryPowerMW!;
+        }
+      }
+
       current[varName] = nextVal;
       const result = evaluate(current);
 
-      // Keep if: (1) LCOE improves, OR (2) fuel savings justify CAPEX
-      // BUT: if baseline is reasonable, never accept a configuration worse than baseline
-      const lcoeImproves = result.lcoe < bestLcoe;
-      const betterThanBaseline = result.lcoe <= baselineLcoe;
-      const fuelSaved = Math.max(0, prevResult.backupMWh - result.backupMWh);
-      const marginalCapex = calculateMarginalCapex(varName, originalVal, nextVal, costParams);
-      const marginalFuelSavings = fuelSaved * costParams.backupCostPerMWh * costParams.amortizationYears / simYears;
-      const economicallyJustified = marginalFuelSavings > marginalCapex;
-
-      const acceptable = enforceBaselineConstraint
-        ? (betterThanBaseline && (lcoeImproves || economicallyJustified))
-        : (lcoeImproves || economicallyJustified);
-
-      if (acceptable) {
-        if (lcoeImproves) bestLcoe = result.lcoe;
+      if (result.lcoe < bestLcoe) {
+        bestLcoe = result.lcoe;
         anyProgress = true;
-        // Keep this change and continue with other variables
       } else {
-        current[varName] = originalVal; // revert this variable
+        current[varName] = originalVal; // revert
+        if (otherBatteryVar) current[otherBatteryVar] = otherBatteryOriginal;
       }
 
-      // Stop if hit physical ceiling
-      if (result.backupMWh === 0) break;
+      if (result.backupMWh === 0) break; // physical ceiling
     }
 
     if (!anyProgress) break;

@@ -1,284 +1,227 @@
 import { describe, it, expect } from 'vitest';
 import { optimize, computeTotalCost } from './optimizer';
-import { simulate } from './simulate';
+import { simulate, preprocessForOptimizer, simulateFast } from './simulate';
 import { DEFAULT_COST_PARAMS, DEFAULT_BOUNDS } from '../types/optimizer';
 import { DEFAULT_PARAMS } from '../types/simulator';
 import type { YearData } from '../types';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
+// Helper: load 2025 data and hydro stats
+function loadTestData() {
+  const dataPath = join(process.cwd(), 'public/data/2025.json');
+  const yearData: YearData = JSON.parse(readFileSync(dataPath, 'utf-8'));
+  const hydroStatsPath = join(process.cwd(), 'public/data/hydro-stats.json');
+  const hydroStats = JSON.parse(readFileSync(hydroStatsPath, 'utf-8'));
+  return { yearData, hydroStats };
+}
+
+// Helper: compute baseline LCOE (1× wind, 1× solar, no battery, backup covers all gaps)
+function computeBaselineLcoe(
+  yearData: YearData,
+  hydroStats: { minFillingMWh: number },
+  simParams: typeof DEFAULT_PARAMS,
+  costParams = DEFAULT_COST_PARAMS,
+) {
+  // First probe with unlimited backup to find how much backup is needed
+  const probeSim = simulate(
+    yearData.data,
+    { ...simParams, backupPowerMW: 1e9 },
+    yearData.hydroFilling,
+    hydroStats.minFillingMWh,
+  );
+  const neededBackup = Math.ceil(probeSim.stats.maxBackupGenMW);
+  const baselineCost = computeTotalCost(
+    { ...simParams, backupPowerMW: neededBackup },
+    costParams,
+    probeSim.stats.totalBackupMWh,
+    probeSim.stats.totalCurtailedMWh,
+    probeSim.stats.totalUnmetMWh,
+    probeSim.stats.totalDemandMWh,
+    yearData.data.length,
+  );
+  return baselineCost.lcoe;
+}
+
 describe('Optimizer integration tests with real data', () => {
-  it('finds optimal configuration for 2025 data with nuclear replacement', async () => {
-    // Load real 2025 data from JSON file
-    const dataPath = join(process.cwd(), 'public/data/2025.json');
-    const yearData: YearData = JSON.parse(readFileSync(dataPath, 'utf-8'));
-
-    // Load hydro stats
-    const hydroStatsPath = join(process.cwd(), 'public/data/hydro-stats.json');
-    const hydroStats = JSON.parse(readFileSync(hydroStatsPath, 'utf-8'));
-
-    // Simulate opening http://localhost:5173/renewgrid/simulator/#y=2025&sim=1&replaceNuclear=1&batteryPowerMW=0&batteryCapacityMWh=0&simStartDate=2025-01-01&simEndDate=2025-12-31
+  it('builds renewables and beats baseline LCOE (nuclear replacement)', () => {
+    const { yearData, hydroStats } = loadTestData();
     const simParams = {
       ...DEFAULT_PARAMS,
       replaceNuclear: true,
       batteryPowerMW: 0,
       batteryCapacityMWh: 0,
-      simStartDate: '2025-01-01',
-      simEndDate: '2025-12-31',
     };
 
-    const costParams = {
-      ...DEFAULT_COST_PARAMS,
-    };
+    const baselineLcoe = computeBaselineLcoe(yearData, hydroStats, simParams);
 
-    const bounds = {
-      ...DEFAULT_BOUNDS,
-    };
-
-    // Debug: run baseline simulation to see what's happening
-    console.log('\n=== Baseline simulation (before optimization) ===');
-    console.log('Params:', {
-      windScale: simParams.windScale,
-      solarScale: simParams.solarScale,
-      batteryPowerMW: simParams.batteryPowerMW,
-      batteryCapacityMWh: simParams.batteryCapacityMWh,
-      replaceNuclear: simParams.replaceNuclear,
-    });
-    const baselineSim = simulate(yearData.data, simParams, yearData.hydroFilling, hydroStats.minFillingMWh);
-    console.log('Baseline stats:', {
-      totalBackupMWh: baselineSim.stats.totalBackupMWh.toFixed(0),
-      totalUnmetMWh: baselineSim.stats.totalUnmetMWh.toFixed(0),
-      totalCurtailedMWh: baselineSim.stats.totalCurtailedMWh.toFixed(0),
-      totalRenewableDemandMWh: baselineSim.stats.totalRenewableDemandMWh.toFixed(0),
-      hoursWithBackup: baselineSim.stats.hoursWithBackup,
-      maxBackupGenMW: baselineSim.stats.maxBackupGenMW.toFixed(0),
-    });
-
-    // Run optimizer (equivalent to clicking "Find Best Optimization")
     const result = optimize({
-      costParams,
-      bounds,
+      costParams: DEFAULT_COST_PARAMS,
+      bounds: DEFAULT_BOUNDS,
       baseSimParams: simParams,
       data: yearData.data,
       hydroFilling: yearData.hydroFilling,
       historicalMinMWh: hydroStats.minFillingMWh,
     });
 
-    // Verify optimizer returns a valid result
-    expect(result).toBeDefined();
-    expect(result.windScale).toBeGreaterThanOrEqual(1);
-    expect(result.solarScale).toBeGreaterThanOrEqual(1);
-    expect(result.batteryPowerMW).toBeGreaterThanOrEqual(0);
-    expect(result.batteryCapacityMWh).toBeGreaterThanOrEqual(0);
-    expect(result.backupPowerMW).toBeGreaterThanOrEqual(0);
+    // Must build renewables (not just use 100% backup)
+    expect(result.windScale + result.solarScale).toBeGreaterThan(2);
 
-    // LCOE should be a finite positive number
+    // LCOE must be <= baseline (adding cheap renewables should help)
+    expect(result.breakdown.lcoe).toBeLessThanOrEqual(baselineLcoe);
+
+    // LCOE must be reasonable and finite
     expect(result.breakdown.lcoe).toBeGreaterThan(0);
+    expect(result.breakdown.lcoe).toBeLessThan(200);
     expect(isFinite(result.breakdown.lcoe)).toBe(true);
 
-    // Total cost should be positive
+    // Backup should not be 100% of demand
+    const optSim = simulate(yearData.data, { ...simParams, ...result }, yearData.hydroFilling, hydroStats.minFillingMWh);
+    const backupPct = optSim.stats.totalBackupMWh / optSim.stats.totalDemandMWh;
+    expect(backupPct).toBeLessThan(0.9);
+
+    console.log(`Nuclear replacement: Wind ${result.windScale}×, Solar ${result.solarScale}×, Battery ${result.batteryPowerMW}MW/${result.batteryCapacityMWh}MWh, Backup ${result.backupPowerMW}MW, LCOE ${result.breakdown.lcoe.toFixed(1)} (baseline ${baselineLcoe.toFixed(1)}), backup=${(backupPct * 100).toFixed(1)}%`);
+  }, 30000);
+
+  it('cheap solar produces lower LCOE than default costs', () => {
+    const { yearData, hydroStats } = loadTestData();
+    const simParams = {
+      ...DEFAULT_PARAMS,
+      replaceNuclear: true,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+    };
+
+    const defaultResult = optimize({
+      costParams: DEFAULT_COST_PARAMS,
+      bounds: DEFAULT_BOUNDS,
+      baseSimParams: simParams,
+      data: yearData.data,
+      hydroFilling: yearData.hydroFilling,
+      historicalMinMWh: hydroStats.minFillingMWh,
+    });
+
+    const cheapSolarResult = optimize({
+      costParams: { ...DEFAULT_COST_PARAMS, solarCostPerKW: 100 },
+      bounds: DEFAULT_BOUNDS,
+      baseSimParams: simParams,
+      data: yearData.data,
+      hydroFilling: yearData.hydroFilling,
+      historicalMinMWh: hydroStats.minFillingMWh,
+    });
+
+    // Cheap solar should produce lower or equal LCOE
+    expect(cheapSolarResult.breakdown.lcoe).toBeLessThanOrEqual(defaultResult.breakdown.lcoe);
+
+    // Should be reasonable, not absurd (regression: was 26,624 EUR/MWh)
+    expect(cheapSolarResult.breakdown.lcoe).toBeLessThan(200);
+    expect(cheapSolarResult.breakdown.lcoe).toBeGreaterThan(0);
+    expect(isFinite(cheapSolarResult.breakdown.lcoe)).toBe(true);
+
+    console.log(`Cheap solar: LCOE ${cheapSolarResult.breakdown.lcoe.toFixed(1)} vs default ${defaultResult.breakdown.lcoe.toFixed(1)}`);
+  }, 60000);
+
+  it('expensive backup leads to more renewables build-out', () => {
+    const { yearData, hydroStats } = loadTestData();
+    const simParams = {
+      ...DEFAULT_PARAMS,
+      replaceNuclear: true,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+    };
+
+    const defaultResult = optimize({
+      costParams: DEFAULT_COST_PARAMS,
+      bounds: DEFAULT_BOUNDS,
+      baseSimParams: simParams,
+      data: yearData.data,
+      hydroFilling: yearData.hydroFilling,
+      historicalMinMWh: hydroStats.minFillingMWh,
+    });
+
+    const expensiveBackupResult = optimize({
+      costParams: { ...DEFAULT_COST_PARAMS, backupCostPerMWh: 5000 },
+      bounds: DEFAULT_BOUNDS,
+      baseSimParams: simParams,
+      data: yearData.data,
+      hydroFilling: yearData.hydroFilling,
+      historicalMinMWh: hydroStats.minFillingMWh,
+    });
+
+    // With expensive backup, should build more renewables+storage
+    const defaultRenewables = defaultResult.windScale + defaultResult.solarScale;
+    const expensiveRenewables = expensiveBackupResult.windScale + expensiveBackupResult.solarScale;
+    expect(expensiveRenewables).toBeGreaterThanOrEqual(defaultRenewables);
+
+    // Should be finite and positive
+    expect(expensiveBackupResult.breakdown.lcoe).toBeGreaterThan(0);
+    expect(isFinite(expensiveBackupResult.breakdown.lcoe)).toBe(true);
+
+    console.log(`Expensive backup: Wind ${expensiveBackupResult.windScale}×, Solar ${expensiveBackupResult.solarScale}×, Battery ${expensiveBackupResult.batteryPowerMW}MW/${expensiveBackupResult.batteryCapacityMWh}MWh, LCOE ${expensiveBackupResult.breakdown.lcoe.toFixed(1)}`);
+  }, 60000);
+
+  it('adding 1 GW of solar to backup-heavy system reduces LCOE', () => {
+    // Regression test: adding cheap renewables (standalone LCOE ~40 EUR/MWh) to a system
+    // using expensive backup (120 EUR/MWh) must reduce system LCOE, not increase it.
+    const { yearData, hydroStats } = loadTestData();
+    const simParams = {
+      ...DEFAULT_PARAMS,
+      replaceNuclear: true,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+    };
+
+    const pre = preprocessForOptimizer(yearData.data, simParams, yearData.hydroFilling, hydroStats.minFillingMWh);
+
+    // Baseline: 1× wind, 1× solar, backup derived
+    const baseParams = { windScale: 1, solarScale: 1, batteryPowerMW: 0, batteryCapacityMWh: 0, backupPowerMW: 1e9 };
+    const baseStats = simulateFast(pre, baseParams);
+    const baseCost = computeTotalCost(
+      { ...simParams, backupPowerMW: Math.ceil(baseStats.maxBackupGenMW) },
+      DEFAULT_COST_PARAMS,
+      baseStats.totalBackupMWh, baseStats.totalCurtailedMWh,
+      baseStats.totalUnmetMWh, baseStats.totalDemandMWh, pre.length,
+    );
+
+    // Add ~1 GW solar (scale from 1× to ~1.5×, assuming ~2GW installed)
+    const moreParams = { windScale: 1, solarScale: 1.5, batteryPowerMW: 0, batteryCapacityMWh: 0, backupPowerMW: 1e9 };
+    const moreStats = simulateFast(pre, moreParams);
+    const moreCost = computeTotalCost(
+      { ...simParams, solarScale: 1.5, backupPowerMW: Math.ceil(moreStats.maxBackupGenMW) },
+      DEFAULT_COST_PARAMS,
+      moreStats.totalBackupMWh, moreStats.totalCurtailedMWh,
+      moreStats.totalUnmetMWh, moreStats.totalDemandMWh, pre.length,
+    );
+
+    // Adding solar should reduce LCOE (solar LCOE ~40 displaces backup at 120)
+    expect(moreCost.lcoe).toBeLessThan(baseCost.lcoe);
+
+    console.log(`Adding solar: baseline LCOE=${baseCost.lcoe.toFixed(1)}, with 1.5× solar LCOE=${moreCost.lcoe.toFixed(1)}`);
+  }, 30000);
+
+  it('LCOE is never negative, infinite, or absurdly high', () => {
+    const { yearData, hydroStats } = loadTestData();
+    const simParams = {
+      ...DEFAULT_PARAMS,
+      replaceNuclear: true,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+    };
+
+    const result = optimize({
+      costParams: DEFAULT_COST_PARAMS,
+      bounds: DEFAULT_BOUNDS,
+      baseSimParams: simParams,
+      data: yearData.data,
+      hydroFilling: yearData.hydroFilling,
+      historicalMinMWh: hydroStats.minFillingMWh,
+    });
+
+    // Regression: was 275.7 EUR/MWh and 26,624 EUR/MWh
+    expect(result.breakdown.lcoe).toBeGreaterThan(0);
+    expect(result.breakdown.lcoe).toBeLessThan(200);
+    expect(isFinite(result.breakdown.lcoe)).toBe(true);
     expect(result.totalCost).toBeGreaterThan(0);
     expect(isFinite(result.totalCost)).toBe(true);
-
-    // Log result for inspection
-    // Check what % comes from backup
-    const optSim = simulate(yearData.data, { ...simParams, ...result }, yearData.hydroFilling, hydroStats.minFillingMWh);
-    const backupPct = (optSim.stats.totalBackupMWh / optSim.stats.totalRenewableDemandMWh) * 100;
-
-    console.log('Optimization result for 2025 with nuclear replacement:');
-    console.log(`  Wind scale: ${result.windScale}×`);
-    console.log(`  Solar scale: ${result.solarScale}×`);
-    console.log(`  Battery: ${result.batteryPowerMW} MW / ${result.batteryCapacityMWh} MWh`);
-    console.log(`  Backup: ${result.backupPowerMW} MW`);
-    console.log(`  LCOE: ${result.breakdown.lcoe.toFixed(1)} EUR/MWh`);
-    console.log(`  Total cost: ${(result.totalCost / 1e9).toFixed(2)}B EUR`);
-    console.log(`  >>> ${backupPct.toFixed(1)}% of renewable demand met by backup fuel <<<`);
-  }, 30000); // 30 second timeout for this heavy test
-
-  it('finds optimal configuration for 2025 replacing all fossil fuels', async () => {
-    // Load real 2025 data
-    const dataPath = join(process.cwd(), 'public/data/2025.json');
-    const yearData: YearData = JSON.parse(readFileSync(dataPath, 'utf-8'));
-
-    const hydroStatsPath = join(process.cwd(), 'public/data/hydro-stats.json');
-    const hydroStats = JSON.parse(readFileSync(hydroStatsPath, 'utf-8'));
-
-    // Replace all fossil fuels (coal + gas + nuclear)
-    const simParams = {
-      ...DEFAULT_PARAMS,
-      replaceCoal: true,
-      replaceGas: true,
-      replaceNuclear: true,
-      batteryPowerMW: 0,
-      batteryCapacityMWh: 0,
-    };
-
-    console.log('\n=== All fossil replacement test ===');
-    const baselineSim = simulate(yearData.data, simParams, yearData.hydroFilling, hydroStats.minFillingMWh);
-    console.log('Baseline stats:', {
-      totalBackupMWh: baselineSim.stats.totalBackupMWh.toFixed(0),
-      totalUnmetMWh: baselineSim.stats.totalUnmetMWh.toFixed(0),
-      totalRenewableDemandMWh: baselineSim.stats.totalRenewableDemandMWh.toFixed(0),
-    });
-
-    let iterationCount = 0;
-    const result = optimize({
-      costParams: DEFAULT_COST_PARAMS,
-      bounds: DEFAULT_BOUNDS,
-      baseSimParams: simParams,
-      data: yearData.data,
-      hydroFilling: yearData.hydroFilling,
-      historicalMinMWh: hydroStats.minFillingMWh,
-      onProgress: (iteration, total, bestCost, bestValues) => {
-        iterationCount++;
-        console.log(`Iteration ${iteration}/${total}: LCOE=${bestCost.toFixed(1)}, wind=${bestValues?.windScale.toFixed(1)}, solar=${bestValues?.solarScale.toFixed(1)}, battery=${bestValues?.batteryPowerMW}/${bestValues?.batteryCapacityMWh}`);
-      },
-    });
-    console.log(`Total iterations: ${iterationCount}`);
-
-    console.log('Optimization result:', {
-      windScale: result.windScale,
-      solarScale: result.solarScale,
-      batteryPowerMW: result.batteryPowerMW,
-      batteryCapacityMWh: result.batteryCapacityMWh,
-      backupPowerMW: result.backupPowerMW,
-      lcoe: result.breakdown.lcoe.toFixed(1),
-    });
-
-    // Should find a valid solution even for aggressive targets
-    expect(result).toBeDefined();
-    expect(result.breakdown.lcoe).toBeGreaterThan(0);
-    expect(isFinite(result.breakdown.lcoe)).toBe(true);
-
-    // Should have found some solution (backup or renewables scale-up)
-    const hasScaleUp = result.windScale + result.solarScale > 2;
-    const hasBackup = result.backupPowerMW > 0;
-    expect(hasScaleUp || hasBackup).toBe(true);
-
-    console.log('Optimization result for 2025 replacing all fossil fuels:');
-    console.log(`  Wind scale: ${result.windScale}×`);
-    console.log(`  Solar scale: ${result.solarScale}×`);
-    console.log(`  Battery: ${result.batteryPowerMW} MW / ${result.batteryCapacityMWh} MWh`);
-    console.log(`  Backup: ${result.backupPowerMW} MW`);
-    console.log(`  LCOE: ${result.breakdown.lcoe.toFixed(1)} EUR/MWh`);
-  }, 30000);
-
-  it('handles expensive backup fuel by preferring renewables', async () => {
-    const dataPath = join(process.cwd(), 'public/data/2025.json');
-    const yearData: YearData = JSON.parse(readFileSync(dataPath, 'utf-8'));
-
-    const hydroStatsPath = join(process.cwd(), 'public/data/hydro-stats.json');
-    const hydroStats = JSON.parse(readFileSync(hydroStatsPath, 'utf-8'));
-
-    const simParams = {
-      ...DEFAULT_PARAMS,
-      replaceNuclear: true,
-    };
-
-    // Set extremely expensive backup fuel
-    const costParams = {
-      ...DEFAULT_COST_PARAMS,
-      backupCostPerMWh: 5000, // 5000 EUR/MWh (very expensive)
-    };
-
-    const result = optimize({
-      costParams,
-      bounds: DEFAULT_BOUNDS,
-      baseSimParams: simParams,
-      data: yearData.data,
-      hydroFilling: yearData.hydroFilling,
-      historicalMinMWh: hydroStats.minFillingMWh,
-    });
-
-    // With expensive fuel, should prefer storage/renewables over backup
-    expect(result).toBeDefined();
-    expect(result.breakdown.lcoe).toBeGreaterThan(0);
-    expect(isFinite(result.breakdown.lcoe)).toBe(true);
-
-    console.log('Optimization result with expensive backup fuel (5000 EUR/MWh):');
-    console.log(`  Wind scale: ${result.windScale}×`);
-    console.log(`  Solar scale: ${result.solarScale}×`);
-    console.log(`  Battery: ${result.batteryPowerMW} MW / ${result.batteryCapacityMWh} MWh`);
-    console.log(`  Backup: ${result.backupPowerMW} MW`);
-    console.log(`  LCOE: ${result.breakdown.lcoe.toFixed(1)} EUR/MWh`);
-  }, 30000);
-
-  it('never returns LCOE higher than reasonable baseline', async () => {
-    // Regression test for issue: optimizer returned LCOE 275.7 when a simpler solution was 123.6
-    const dataPath = join(process.cwd(), 'public/data/2025.json');
-    const yearData: YearData = JSON.parse(readFileSync(dataPath, 'utf-8'));
-
-    const hydroStatsPath = join(process.cwd(), 'public/data/hydro-stats.json');
-    const hydroStats = JSON.parse(readFileSync(hydroStatsPath, 'utf-8'));
-
-    const simParams = {
-      ...DEFAULT_PARAMS,
-      replaceNuclear: true,
-    };
-
-    // Run optimizer
-    const result = optimize({
-      costParams: DEFAULT_COST_PARAMS,
-      bounds: DEFAULT_BOUNDS,
-      baseSimParams: simParams,
-      data: yearData.data,
-      hydroFilling: yearData.hydroFilling,
-      historicalMinMWh: hydroStats.minFillingMWh,
-    });
-
-    console.log(`Optimizer result:`);
-    console.log(`  Wind: ${result.windScale}×, Solar: ${result.solarScale}×`);
-    console.log(`  Battery: ${result.batteryPowerMW} MW / ${result.batteryCapacityMWh} MWh`);
-    console.log(`  Backup: ${result.backupPowerMW} MW`);
-    console.log(`  LCOE: ${result.breakdown.lcoe.toFixed(1)} EUR/MWh`);
-
-    // With reasonable cost params, LCOE should be under 200 EUR/MWh
-    // (not absurdly high like the 275.7 bug or 26,624 bug)
-    expect(result.breakdown.lcoe).toBeLessThan(200);
-    expect(result.breakdown.lcoe).toBeGreaterThan(0);
-    expect(isFinite(result.breakdown.lcoe)).toBe(true);
-  }, 30000);
-
-  it('handles cheap solar without returning absurdly high LCOE', async () => {
-    // Regression test for issue: setting solar cheap resulted in LCOE 26,624 EUR/MWh
-    const dataPath = join(process.cwd(), 'public/data/2025.json');
-    const yearData: YearData = JSON.parse(readFileSync(dataPath, 'utf-8'));
-
-    const hydroStatsPath = join(process.cwd(), 'public/data/hydro-stats.json');
-    const hydroStats = JSON.parse(readFileSync(hydroStatsPath, 'utf-8'));
-
-    const simParams = {
-      ...DEFAULT_PARAMS,
-      replaceNuclear: true,
-    };
-
-    const cheapSolarCosts = {
-      ...DEFAULT_COST_PARAMS,
-      solarCostPerKW: 100, // Very cheap solar (was 500)
-    };
-
-    const result = optimize({
-      costParams: cheapSolarCosts,
-      bounds: DEFAULT_BOUNDS,
-      baseSimParams: simParams,
-      data: yearData.data,
-      hydroFilling: yearData.hydroFilling,
-      historicalMinMWh: hydroStats.minFillingMWh,
-    });
-
-    console.log(`With cheap solar (100 EUR/kW):`);
-    console.log(`  Wind scale: ${result.windScale}×`);
-    console.log(`  Solar scale: ${result.solarScale}×`);
-    console.log(`  Battery: ${result.batteryPowerMW} MW / ${result.batteryCapacityMWh} MWh`);
-    console.log(`  Backup: ${result.backupPowerMW} MW`);
-    console.log(`  LCOE: ${result.breakdown.lcoe.toFixed(1)} EUR/MWh`);
-
-    // With cheap solar, LCOE should be reasonable (not absurdly high like 26,624)
-    expect(result.breakdown.lcoe).toBeLessThan(500); // Should be well under 500 EUR/MWh
-    expect(result.breakdown.lcoe).toBeGreaterThan(0);
-    expect(isFinite(result.breakdown.lcoe)).toBe(true);
-
-    // NOTE: Even with cheap solar, if backup is cheaper (120 EUR/MWh), optimizer
-    // may correctly choose to use backup. The key is LCOE should be reasonable.
   }, 30000);
 });
