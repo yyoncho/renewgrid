@@ -275,6 +275,17 @@ describe('Cost sensitivity', () => {
     console.log(`Cheap battery: ${cheapBatteryResult.batteryPowerMW}MW/${cheapBatteryResult.batteryCapacityMWh}MWh vs default ${defaultResult.batteryPowerMW}MW/${defaultResult.batteryCapacityMWh}MWh, LCOE ${cheapBatteryResult.breakdown.lcoe.toFixed(1)} vs ${defaultResult.breakdown.lcoe.toFixed(1)}`);
   }, 60000);
 
+  it('cheaper battery leads to less backup power needed', () => {
+    // With cheap batteries, backup pre-charges batteries during low-demand hours,
+    // so battery covers peak demand and less peak backup capacity is needed.
+    const defaultResult = runOptimize();
+    const cheapBatteryResult = runOptimize({ batteryCostPerKWh: 30, batteryPowerCostPerKW: 30 });
+
+    expect(cheapBatteryResult.backupPowerMW).toBeLessThan(defaultResult.backupPowerMW);
+
+    console.log(`Cheap battery → less backup: ${cheapBatteryResult.backupPowerMW}MW vs default ${defaultResult.backupPowerMW}MW`);
+  }, 60000);
+
   it('cheaper backup leads to less renewables build-out', () => {
     const defaultResult = runOptimize();
     const cheapBackupResult = runOptimize({ backupCostPerMWh: 20 });
