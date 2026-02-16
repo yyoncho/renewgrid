@@ -485,7 +485,7 @@ export function simulate(
     return {
       t: pre.t, demand, generation,
       batteryDischarge, batteryChargeIn, batterySOC,
-      hydroDispatch, hydroSaved: hydroDispatchableGen, hydroPumpedIn, hydroSOC,
+      hydroDispatch, hydroSaved: saved, hydroPumpedIn, hydroSOC,
       backupGen, curtailed, exported, unmetDemand,
     };
   });
