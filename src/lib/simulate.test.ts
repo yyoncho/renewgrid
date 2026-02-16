@@ -229,6 +229,88 @@ describe('simulate', () => {
   });
 });
 
+describe('replaceImport=false', () => {
+  // When replaceImport is NOT enabled, the historical import is fixed per hour.
+  // Battery/hydro/backup can dispatch to reduce actual import usage, but the
+  // simulation cannot use MORE import than was historically recorded.
+  const BASE_NO_IMPORT: SimulatorParams = { ...BASE, replaceImport: false };
+
+  it('historical import appears in generation.other', () => {
+    // 1000 MW demand, 600 MW solar, 400 MW historical import → balanced
+    const data = [makeHour('2025-01-01T00:00', 1000, { solar: 600, other: 400 })];
+    const result = simulate(data, BASE_NO_IMPORT);
+    expect(result.stats.totalUnmetMWh).toBe(0);
+    expect(result.hours[0]!.generation.other).toBe(400);
+  });
+
+  it('historical import is capped — cannot use more than historically imported', () => {
+    // Demand 1000, solar 200, historical import 400 → gap of 400 cannot be filled by extra import
+    const data = [makeHour('2025-01-01T00:00', 1000, { solar: 200, other: 400 })];
+    const result = simulate(data, BASE_NO_IMPORT);
+    // Total supply = 200 + 400 = 600 < 1000 demand → 400 unmet
+    expect(result.stats.totalUnmetMWh).toBe(400);
+    expect(result.hours[0]!.generation.other).toBe(400); // import stays at historical level
+  });
+
+  it('battery discharges to reduce import need', () => {
+    // Hour 0: 1000 MW demand, 200 MW solar, 400 MW import → 400 MW gap; battery fills it
+    // Hour 1: 500 MW demand, 1000 MW solar → 500 MW surplus to charge battery
+    const data = [
+      makeHour('2025-01-01T00:00', 1000, { solar: 200, other: 400 }),
+      makeHour('2025-01-01T01:00', 500, { solar: 1000, other: 0 }),
+    ];
+    const params: SimulatorParams = {
+      ...BASE_NO_IMPORT,
+      batteryPowerMW: 1000,
+      batteryCapacityMWh: 1000, // starts full
+    };
+    const result = simulate(data, params);
+    // Hour 0: battery (full) discharges 400 MW to fill gap → no unmet demand
+    expect(result.stats.totalUnmetMWh).toBe(0);
+    expect(result.hours[0]!.batteryDischarge).toBeCloseTo(400);
+  });
+
+  it('surplus from extra renewables charges battery, then battery reduces import', () => {
+    // Hour 0: 500 MW demand, 2000 MW solar → 1500 MW surplus charges battery
+    // Hour 1: 1000 MW demand, 100 MW solar, 0 import → 900 MW gap; battery covers it
+    const data = [
+      makeHour('2025-01-01T00:00', 500, { solar: 2000, other: 0 }),
+      makeHour('2025-01-01T01:00', 1000, { solar: 100, other: 0 }),
+    ];
+    const params: SimulatorParams = {
+      ...BASE_NO_IMPORT,
+      batteryPowerMW: 1000,
+      batteryCapacityMWh: 2000,
+      batteryInitialSocPct: 0,
+    };
+    const result = simulate(data, params);
+    expect(result.hours[0]!.batteryChargeIn).toBeGreaterThan(0);
+    // Hour 1: battery covers the gap, no unmet demand
+    expect(result.stats.totalUnmetMWh).toBe(0);
+    expect(result.hours[1]!.batteryDischarge).toBeGreaterThan(0);
+  });
+
+  it('energy balance holds with historical import', () => {
+    const data = [
+      makeHour('2025-01-01T00:00', 1000, { solar: 400, other: 300 }),
+      makeHour('2025-01-01T01:00', 800, { solar: 1200, other: 0 }),
+      makeHour('2025-01-01T02:00', 1000, { solar: 200, other: 500 }),
+    ];
+    const params: SimulatorParams = {
+      ...BASE_NO_IMPORT,
+      batteryPowerMW: 500,
+      batteryCapacityMWh: 1000,
+    };
+    const result = simulate(data, params);
+    for (const h of result.hours) {
+      const totalGen = GENERATION_KEYS.reduce((s, k) => s + h.generation[k], 0);
+      const supply = totalGen + h.batteryDischarge + h.hydroDispatch + h.backupGen;
+      const consumption = h.demand + h.curtailed + h.batteryChargeIn + h.hydroPumpedIn;
+      expect(supply + h.unmetDemand).toBeCloseTo(consumption, 5);
+    }
+  });
+});
+
 /** Helper: generate N hours starting from a base timestamp */
 function makeHours(
   specs: Array<{ demand: number; gen?: Partial<Record<GenerationKey, number>> }>,

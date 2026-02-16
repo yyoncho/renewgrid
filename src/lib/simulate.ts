@@ -163,10 +163,12 @@ export function simulate(
       if (HYDRO_DISPATCHABLE_KEYS.has(key)) hydroDispatchableGen += value;
     }
 
-    // Derive import as demand - domestic generation (positive = importing)
-    const importValue = params.replaceImport ? 0 : Math.max(0, demand - domesticGen);
-    generation['other'] = importValue;
-    totalGen = domesticGen + importValue;
+    // When replacing import: zero out import so domestic gen must cover everything.
+    // When NOT replacing import: keep historical import fixed — battery/hydro/backup
+    // can dispatch to reduce reliance on it but cannot use MORE than was historically imported.
+    const historicalImport = params.replaceImport ? 0 : (hour.other ?? 0);
+    generation['other'] = historicalImport;
+    totalGen = domesticGen + historicalImport;
 
     return { t: hour.t, demand, generation, totalGen, hydroDispatchableGen };
   });
@@ -512,8 +514,9 @@ export interface PreprocessedData {
   demand: Float64Array;
   baseWindGen: Float64Array;
   baseSolarGen: Float64Array;
-  baseOtherGen: Float64Array;       // all non-wind, non-solar domestic gen
+  baseOtherGen: Float64Array;       // all non-wind, non-solar domestic gen (excludes import)
   baseHydroDispatchable: Float64Array;
+  baseImportGen: Float64Array;      // historical import per hour (0 if replaceImport=true)
   timestamps: string[];
   replaceImport: boolean;
   initialHydroSOC: number;
@@ -549,6 +552,7 @@ export function preprocessForOptimizer(
   const baseSolarGen = new Float64Array(n);
   const baseOtherGen = new Float64Array(n);
   const baseHydroDispatchable = new Float64Array(n);
+  const baseImportGen = new Float64Array(n);
   const timestamps = new Array<string>(n);
 
   for (let i = 0; i < n; i++) {
@@ -580,6 +584,8 @@ export function preprocessForOptimizer(
     baseSolarGen[i] = solarGen;
     baseOtherGen[i] = otherGen;
     baseHydroDispatchable[i] = hydroDisp;
+    // Historical import: fixed per hour when not replacing import
+    baseImportGen[i] = params.replaceImport ? 0 : (hour.other ?? 0);
   }
 
   const hydroCapMWh = params.hydroCapacityGWh * 1000;
@@ -589,7 +595,7 @@ export function preprocessForOptimizer(
   );
 
   return {
-    demand, baseWindGen, baseSolarGen, baseOtherGen, baseHydroDispatchable,
+    demand, baseWindGen, baseSolarGen, baseOtherGen, baseHydroDispatchable, baseImportGen,
     timestamps, replaceImport: params.replaceImport, initialHydroSOC,
     batteryInitialSocPct: params.batteryInitialSocPct,
     hydroCapMWh, hydroPowerMW: params.hydroPowerMW,
@@ -622,7 +628,9 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
   const totalGen = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const domesticGen = pre.baseOtherGen[i]! + pre.baseWindGen[i]! * fp.windScale + pre.baseSolarGen[i]! * fp.solarScale;
-    totalGen[i] = pre.replaceImport ? domesticGen : Math.max(pre.demand[i]!, domesticGen);
+    // Historical import is fixed — cannot use more than was historically imported.
+    // Battery/hydro/backup can dispatch to reduce actual import usage.
+    totalGen[i] = domesticGen + pre.baseImportGen[i]!;
   }
 
   // Stats accumulators
