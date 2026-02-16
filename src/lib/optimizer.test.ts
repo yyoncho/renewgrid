@@ -109,6 +109,32 @@ describe('computeTotalCost', () => {
     expect(cost.batteryCapex).toBeCloseTo(expectedCapex);
   });
 
+  it('export price reduces LCOE', () => {
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2,
+      windScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+    };
+    const totalDemandMWh = 8760 * 5000; // 5 GW constant demand
+    const curtailedMWh = 1_000_000;     // 1 TWh curtailed
+
+    const noExport = computeTotalCost(
+      params, { ...ZERO_OPEX_COST, exportPricePerMWh: 0 },
+      0, curtailedMWh, 0, totalDemandMWh,
+    );
+    const withExport = computeTotalCost(
+      params, { ...ZERO_OPEX_COST, exportPricePerMWh: 30 },
+      0, curtailedMWh, 0, totalDemandMWh,
+    );
+
+    expect(withExport.exportRevenue).toBeGreaterThan(0);
+    expect(withExport.totalCost).toBeLessThan(noExport.totalCost);
+    expect(withExport.lcoe).toBeLessThan(noExport.lcoe);
+  });
+
   it('solar CAPEX only charges for added capacity above 1x', () => {
     const params: SimulatorParams = {
       ...BASE_PARAMS,
