@@ -297,6 +297,47 @@ describe('Cost sensitivity', () => {
     console.log(`Cheap backup: renewables ${cheapRenewables.toFixed(1)}× vs default ${defaultRenewables.toFixed(1)}×, LCOE ${cheapBackupResult.breakdown.lcoe.toFixed(1)} vs ${defaultResult.breakdown.lcoe.toFixed(1)}`);
   }, 60000);
 
+  it('high export price hits export capacity limit', () => {
+    // With export price above solar LCOE, optimizer should overbuild renewables
+    // to export. But with a tight export cap, exported energy is bounded.
+    const { yearData, hydroStats } = loadTestData();
+    const exportCapMW = 1000;
+    const simParams = {
+      ...DEFAULT_PARAMS,
+      replaceNuclear: true,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      exportCapacityMW: exportCapMW,
+    };
+
+    const result = optimize({
+      costParams: { ...DEFAULT_COST_PARAMS, exportPricePerMWh: 80 },
+      bounds: DEFAULT_BOUNDS,
+      baseSimParams: simParams,
+      data: yearData.data,
+      hydroFilling: yearData.hydroFilling,
+      historicalMinMWh: hydroStats.minFillingMWh,
+    });
+
+    // Simulate the optimized config to get stats
+    const optSim = simulate(
+      yearData.data,
+      { ...simParams, ...result },
+      yearData.hydroFilling,
+      hydroStats.minFillingMWh,
+    );
+
+    const maxPossibleExport = exportCapMW * optSim.hours.length;
+    // Exported MWh must be bounded by export capacity
+    expect(optSim.stats.totalExportedMWh).toBeLessThanOrEqual(maxPossibleExport);
+    // With overbuilt renewables, there should be more curtailed than exported
+    expect(optSim.stats.totalCurtailedMWh).toBeGreaterThan(optSim.stats.totalExportedMWh);
+    // Export revenue should be based on exported, not curtailed
+    expect(result.breakdown.exportRevenue).toBeGreaterThan(0);
+
+    console.log(`High export price: curtailed ${(optSim.stats.totalCurtailedMWh / 1000).toFixed(1)} GWh, exported ${(optSim.stats.totalExportedMWh / 1000).toFixed(1)} GWh (cap ${exportCapMW} MW), renewables ${(result.windScale + result.solarScale).toFixed(1)}×`);
+  }, 60000);
+
   it('cheap solar + cheap battery together yields significantly lower LCOE', () => {
     const defaultResult = runOptimize();
     const cheapComboResult = runOptimize({ solarCostPerKW: 100, batteryCostPerKWh: 30, batteryPowerCostPerKW: 30 });
