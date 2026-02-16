@@ -235,10 +235,12 @@ export function simulate(
     const { demand, hydroDispatchableGen } = pre;
 
     // Route dispatchable hydro into reservoir storage (100% efficient)
-    // Skip when hydro capacity is zero or dam is full — treat as forced generation
+    // Only save hydro that isn't needed to meet current demand — no point removing
+    // generation we'd have to immediately re-dispatch.
     const hydroDisplacementActive = hydroCapMWh > 0;
     const hydroRoom = hydroDisplacementActive ? hydroCapMWh - hydroSOC : 0;
-    const saved = hydroDisplacementActive ? Math.min(hydroDispatchableGen, hydroRoom) : 0;
+    const surplus = Math.max(0, pre.totalGen - demand); // how much gen exceeds demand
+    const saved = hydroDisplacementActive ? Math.min(hydroDispatchableGen, hydroRoom, surplus) : 0;
     if (saved > 0) {
       hydroSOC += saved;
       totalHydroSavedMWh += saved;
@@ -697,8 +699,11 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
     const hydroDispGen = hydroActive ? pre.baseHydroDispatchable[idx]! : 0;
 
     // Hydro displacement: save to reservoir
+    // Only save hydro that isn't needed to meet current demand — no point removing
+    // generation we'd have to immediately re-dispatch.
     const hydroRoom = hydroActive ? hydroCapMWh - hydroSOC : 0;
-    const saved = hydroActive ? Math.min(hydroDispGen, hydroRoom) : 0;
+    const surplus = Math.max(0, totalGen[idx]! - demand);
+    const saved = hydroActive ? Math.min(hydroDispGen, hydroRoom, surplus) : 0;
     if (saved > 0) {
       hydroSOC += saved;
       totalHydroSavedMWh += saved;

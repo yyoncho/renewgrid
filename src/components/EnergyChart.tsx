@@ -81,7 +81,7 @@ function filterByPeriod<T extends { t: string }>(
 
 const SIM_COLORS = {
   battery: '#00bcd4',
-  hydro: '#0288d1',
+  hydro: 'rgb(175,200,255)',
   backup: '#ff5722',
 };
 
