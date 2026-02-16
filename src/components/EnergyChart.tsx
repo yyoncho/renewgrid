@@ -68,8 +68,8 @@ function filterByPeriod<T extends { t: string }>(
     return data.filter((r) => new Date(r.t).getUTCMonth() === selectedMonth);
   }
   if (mode === 'week') {
-    const year = new Date(data[0]?.t ?? Date.now()).getUTCFullYear();
-    const startOfYear = new Date(Date.UTC(year, 0, 1));
+    const yr = new Date(data[0]?.t ?? Date.now()).getUTCFullYear();
+    const startOfYear = new Date(Date.UTC(yr, 0, 1));
     return data.filter((r) => {
       const d = new Date(r.t);
       const dayOfYear = Math.floor((d.getTime() - startOfYear.getTime()) / 86_400_000);
@@ -140,8 +140,12 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
 
   const filteredSim = useMemo(() => {
     if (!simResult) return null;
-    return filterByPeriod(simResult.hours, mode, selectedMonth, selectedWeek, selectedDay);
-  }, [simResult, mode, selectedMonth, selectedWeek, selectedDay]);
+    // Sim may span multiple years — filter to the chart's displayed year first
+    const yearPrefix = `${year}-`;
+    const yearHours = simResult.hours.filter((h) => h.t.startsWith(yearPrefix));
+    if (yearHours.length === 0) return null;
+    return filterByPeriod(yearHours, mode, selectedMonth, selectedWeek, selectedDay);
+  }, [simResult, year, mode, selectedMonth, selectedWeek, selectedDay]);
 
   const handleModeChange = useCallback((newMode: ViewMode) => {
     setMode(newMode);
