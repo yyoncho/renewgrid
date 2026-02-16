@@ -83,6 +83,7 @@ const SIM_COLORS = {
   battery: '#00bcd4',
   hydro: 'rgb(175,200,255)',
   backup: '#ff5722',
+  unmet: '#9c27b0',
 };
 
 function formatGWh(mwh: number): string {
@@ -235,6 +236,19 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
       line: { width: 0.5, color: SIM_COLORS.backup },
       stackgroup: 'gen',
       hovertemplate: 'Backup: %{y:.0f} MW<extra></extra>',
+    });
+
+    traces.push({
+      x: xValues,
+      y: filteredRaw.map((r) => simMap!.get(r.t)?.unmetDemand ?? 0),
+      name: 'Import (Unmet)',
+      type: 'scatter' as const,
+      mode: 'lines' as const,
+      fill: 'tonexty',
+      fillcolor: SIM_COLORS.unmet,
+      line: { width: 0.5, color: SIM_COLORS.unmet },
+      stackgroup: 'gen',
+      hovertemplate: 'Import (Unmet): %{y:.0f} MW<extra></extra>',
     });
   }
 
