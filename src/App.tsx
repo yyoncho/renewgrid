@@ -24,6 +24,7 @@ interface ChartView {
   month: number;
   week: number;
   day: string;
+  hiddenTraces: string[];
 }
 
 interface AppState {
@@ -66,6 +67,7 @@ function stateToHash(state: AppState): string {
   if (cv.mode === 'month' && cv.month !== 0) p.set('m', String(cv.month));
   if (cv.mode === 'week' && cv.week !== 0) p.set('w', String(cv.week));
   if (cv.mode === 'day') p.set('d', cv.day);
+  if (cv.hiddenTraces.length > 0) p.set('hidden', cv.hiddenTraces.join(','));
 
   const sp = state.simParams;
   const def = DEFAULT_PARAMS;
@@ -111,7 +113,7 @@ function defaultDatesForYear(year: number): { simStartDate: string; simEndDate: 
 }
 
 function defaultChartView(year: number): ChartView {
-  return { mode: 'month', month: 0, week: 0, day: `${year}-01-01` };
+  return { mode: 'month', month: 0, week: 0, day: `${year}-01-01`, hiddenTraces: [] };
 }
 
 function hashToState(): AppState {
@@ -137,6 +139,7 @@ function hashToState(): AppState {
   if (p.has('m')) chartView.month = Number(p.get('m')) || 0;
   if (p.has('w')) chartView.week = Number(p.get('w')) || 0;
   if (p.has('d')) chartView.day = p.get('d')!;
+  if (p.has('hidden')) chartView.hiddenTraces = p.get('hidden')!.split(',').filter(Boolean);
 
   const simParams = { ...DEFAULT_PARAMS };
 

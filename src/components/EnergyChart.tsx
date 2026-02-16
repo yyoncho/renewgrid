@@ -18,6 +18,7 @@ interface ChartView {
   month: number;
   week: number;
   day: string;
+  hiddenTraces: string[];
 }
 
 interface Props {
@@ -96,6 +97,11 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
   const selectedMonth = chartView.month;
   const selectedWeek = chartView.week;
   const selectedDay = chartView.day;
+  const hiddenSet = useMemo(() => new Set(chartView.hiddenTraces), [chartView.hiddenTraces]);
+
+  const vis = useCallback((name: string): true | 'legendonly' =>
+    hiddenSet.has(name) ? 'legendonly' : true,
+  [hiddenSet]);
 
   const setMode = useCallback((m: ViewMode) => onChartViewChange({ ...chartView, mode: m }), [chartView, onChartViewChange]);
   const setSelectedMonth = useCallback((v: number) => onChartViewChange({ ...chartView, month: v }), [chartView, onChartViewChange]);
@@ -181,6 +187,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
       x: xValues,
       y: filteredRaw.map((r) => simMap!.get(r.t)?.batteryDischarge ?? 0),
       name: 'Battery Discharge',
+      visible: vis('Battery Discharge'),
       type: 'scatter' as const,
       mode: 'lines' as const,
       fill: 'tonexty',
@@ -200,6 +207,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
         return sim ? sim.generation[key] : (r[key] ?? 0);
       }),
       name: GENERATION_LABELS[key],
+      visible: vis(GENERATION_LABELS[key]),
       type: 'scatter' as const,
       mode: 'lines' as const,
       fill: 'tonexty',
@@ -216,6 +224,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
       x: xValues,
       y: filteredRaw.map((r) => simMap!.get(r.t)?.hydroDispatch ?? 0),
       name: 'Hydro Dispatch',
+      visible: vis('Hydro Dispatch'),
       type: 'scatter' as const,
       mode: 'lines' as const,
       fill: 'tonexty',
@@ -229,6 +238,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
       x: xValues,
       y: filteredRaw.map((r) => simMap!.get(r.t)?.backupGen ?? 0),
       name: 'Backup',
+      visible: vis('Backup'),
       type: 'scatter' as const,
       mode: 'lines' as const,
       fill: 'tonexty',
@@ -242,6 +252,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
       x: xValues,
       y: filteredRaw.map((r) => simMap!.get(r.t)?.unmetDemand ?? 0),
       name: 'Import (Unmet)',
+      visible: vis('Import (Unmet)'),
       type: 'scatter' as const,
       mode: 'lines' as const,
       fill: 'tonexty',
@@ -260,6 +271,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
       return sim ? sim.demand : (r.demand ?? 0);
     }),
     name: 'Demand',
+    visible: vis('Demand'),
     type: 'scatter' as const,
     mode: 'lines' as const,
     line: { color: '#000000', width: 2 },
@@ -272,6 +284,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
       x: xValues,
       y: filteredRaw.map((r) => -(simMap!.get(r.t)?.batteryChargeIn ?? 0)),
       name: 'Battery Charging',
+      visible: vis('Battery Charging'),
       type: 'scatter' as const,
       mode: 'lines' as const,
       fill: 'tonexty',
@@ -285,6 +298,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
       x: xValues,
       y: filteredRaw.map((r) => -(simMap!.get(r.t)?.hydroPumpedIn ?? 0)),
       name: 'Hydro Pumping',
+      visible: vis('Hydro Pumping'),
       type: 'scatter' as const,
       mode: 'lines' as const,
       fill: 'tonexty',
@@ -301,6 +315,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
       x: xValues,
       y: filteredRaw.map((r) => -(simMap!.get(r.t)?.hydroSaved ?? 0)),
       name: 'Hydro Saved',
+      visible: vis('Hydro Saved'),
       type: 'scatter' as const,
       mode: 'lines' as const,
       fill: 'tonexty',
@@ -515,6 +530,16 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
         }}
         config={{ responsive: true, displayModeBar: false }}
         style={{ width: '100%' }}
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onLegendClick={(e: any) => {
+          const name = e.data[e.curveNumber]?.name as string | undefined;
+          if (!name) return false;
+          const next = hiddenSet.has(name)
+            ? chartView.hiddenTraces.filter((t) => t !== name)
+            : [...chartView.hiddenTraces, name];
+          onChartViewChange({ ...chartView, hiddenTraces: next });
+          return false; // prevent Plotly's own toggle
+        }}
       />
 
       {hasSim && simResult && <SimStatsBar stats={simResult.stats} totalHours={simResult.hours.length} year={year} simParams={simParams} costParams={costParams} onChartViewChange={onChartViewChange} />}
@@ -529,7 +554,7 @@ function SimStatsBar({ stats, totalHours, year, simParams, costParams, onChartVi
     const startOfYear = new Date(Date.UTC(year, 0, 1));
     const dayOfYear = Math.floor((d.getTime() - startOfYear.getTime()) / 86_400_000);
     const week = Math.floor(dayOfYear / 7);
-    onChartViewChange({ mode: 'week', month: d.getUTCMonth(), week, day: timestamp.slice(0, 10) });
+    onChartViewChange({ mode: 'week', month: d.getUTCMonth(), week, day: timestamp.slice(0, 10), hiddenTraces: [] });
   }, [year, onChartViewChange]);
 
   const handlePeakClick = useCallback(() => {
