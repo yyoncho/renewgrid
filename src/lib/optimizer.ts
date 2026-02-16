@@ -396,10 +396,13 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     };
     let altLcoe = evaluate(altStart).lcoe;
 
-    // Quick greedy convergence from zero-backup starting point
+    // Quick greedy convergence: only grow renewables+battery (no backup).
+    // If we allow backup to grow here, the unmet penalty can re-introduce
+    // backup even when its CAPEX is extreme.
+    const renewableVars: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
     for (let iter = 0; iter < 500; iter++) {
       let progress = false;
-      for (const v of vars) {
+      for (const v of renewableVars) {
         const orig = altStart[v];
         const vLo = v === 'windScale' || v === 'solarScale' ? bounds[v][0] : 0;
 

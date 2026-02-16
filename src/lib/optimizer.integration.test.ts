@@ -356,6 +356,19 @@ describe('Cost sensitivity', () => {
     console.log(`Extreme backup CAPEX: LCOE ${extremeResult.breakdown.lcoe.toFixed(1)} (default ${defaultResult.breakdown.lcoe.toFixed(1)}), backup ${extremeResult.backupPowerMW}MW (default ${defaultResult.backupPowerMW}MW)`);
   }, 60000);
 
+  it('absurd backup CAPEX (500M EUR/kW) achieves 100% renewable', () => {
+    // With backup CAPEX so high it's effectively infinite, the optimizer
+    // must find a zero-backup solution with reasonable LCOE.
+    const extremeResult = runOptimize({ backupCapexPerKW: 499999950 });
+
+    expect(extremeResult.breakdown.lcoe).toBeGreaterThan(0);
+    expect(extremeResult.breakdown.lcoe).toBeLessThan(500);
+    expect(extremeResult.backupPowerMW).toBe(0);
+    expect(extremeResult.breakdown.backupCapex).toBe(0);
+
+    console.log(`Absurd backup CAPEX: LCOE ${extremeResult.breakdown.lcoe.toFixed(1)}, backup ${extremeResult.backupPowerMW}MW`);
+  }, 60000);
+
   it('extreme backup fuel cost achieves 100% renewable (zero backup)', () => {
     const extremeResult = runOptimize({ backupCostPerMWh: 50000 });
 
