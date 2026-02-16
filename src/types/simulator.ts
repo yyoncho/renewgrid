@@ -26,6 +26,9 @@ export interface SimulatorParams {
   hydroPumpPowerMW: number;
   hydroPumpEfficiency: number; // 0-1
 
+  // Export capacity limit
+  exportCapacityMW: number; // Max export MW (0 = unlimited)
+
   // Simulation date range
   simStartDate: string | null; // ISO "YYYY-MM-DD" or null for year start
   simEndDate: string | null;   // ISO "YYYY-MM-DD" or null for year end
@@ -52,6 +55,8 @@ export const DEFAULT_PARAMS: SimulatorParams = {
 
   hydroPumpPowerMW: 0,
   hydroPumpEfficiency: 0.80,
+
+  exportCapacityMW: 3300,
 
   simStartDate: null,
   simEndDate: null,

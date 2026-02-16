@@ -25,6 +25,7 @@ export interface SimHour {
   hydroSOC: number;
   backupGen: number;
   curtailed: number;
+  exported: number;
   unmetDemand: number;
 }
 
@@ -36,6 +37,7 @@ export interface SimStats {
   hoursWithUnmet: number;
   maxUnmetMW: number;
   maxUnmetTimestamp: string;
+  totalExportedMWh: number;
   totalBackupMWh: number;
   hoursWithBackup: number;
   maxBackupGenMW: number;
@@ -128,6 +130,7 @@ export function simulate(
   let totalRenewableDemandMWh = 0;
   let totalUnmetMWh = 0;
   let totalCurtailedMWh = 0;
+  let totalExportedMWh = 0;
   let hoursWithUnmet = 0;
   let maxUnmetMW = 0;
   let maxUnmetTimestamp = '';
@@ -463,10 +466,15 @@ export function simulate(
       curtailed = excess;
     }
 
+    // Split curtailed into exported (capped by interconnection) and truly wasted
+    const exportCap = params.exportCapacityMW > 0 ? params.exportCapacityMW : Infinity;
+    const exported = Math.min(curtailed, exportCap);
+
     totalDemandMWh += demand;
     totalRenewableDemandMWh += initialGap;  // Accumulate demand gap our renewable system is responsible for
     totalUnmetMWh += unmetDemand;
     totalCurtailedMWh += curtailed;
+    totalExportedMWh += exported;
     totalBackupMWh += backupGen;
     if (backupGen > 0) hoursWithBackup++;
     // Track peak based on gap-filling only (determines required backup capacity)
@@ -478,7 +486,7 @@ export function simulate(
       t: pre.t, demand, generation,
       batteryDischarge, batteryChargeIn, batterySOC,
       hydroDispatch, hydroSaved: hydroDispatchableGen, hydroPumpedIn, hydroSOC,
-      backupGen, curtailed, unmetDemand,
+      backupGen, curtailed, exported, unmetDemand,
     };
   });
 
@@ -490,7 +498,7 @@ export function simulate(
   return {
     hours,
     stats: {
-      totalDemandMWh, totalRenewableDemandMWh, totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
+      totalDemandMWh, totalRenewableDemandMWh, totalUnmetMWh, totalCurtailedMWh, totalExportedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
       totalBackupMWh, hoursWithBackup, maxBackupGenMW, maxBackupTimestamp, totalHydroSavedMWh, totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
     },
   };
@@ -514,6 +522,7 @@ export interface PreprocessedData {
   hydroPowerMW: number;
   hydroPumpPowerMW: number;
   hydroPumpEfficiency: number;
+  exportCapacityMW: number;
   length: number;
 }
 
@@ -586,6 +595,7 @@ export function preprocessForOptimizer(
     hydroCapMWh, hydroPowerMW: params.hydroPowerMW,
     hydroPumpPowerMW: params.hydroPumpPowerMW,
     hydroPumpEfficiency: params.hydroPumpEfficiency,
+    exportCapacityMW: params.exportCapacityMW,
     length: n,
   };
 }
@@ -600,7 +610,7 @@ export interface FastSimParams {
 
 export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats {
   const n = pre.length;
-  const { hydroCapMWh, hydroPowerMW, hydroPumpPowerMW, hydroPumpEfficiency } = pre;
+  const { hydroCapMWh, hydroPowerMW, hydroPumpPowerMW, hydroPumpEfficiency, exportCapacityMW } = pre;
   const hydroActive = hydroCapMWh > 0;
 
   let batterySOC = pre.batteryInitialSocPct !== null
@@ -620,6 +630,7 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
   let totalRenewableDemandMWh = 0;
   let totalUnmetMWh = 0;
   let totalCurtailedMWh = 0;
+  let totalExportedMWh = 0;
   let hoursWithUnmet = 0;
   let maxUnmetMW = 0;
   let maxUnmetTimestamp = '';
@@ -692,6 +703,8 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
     }
     return true;
   }
+
+  const exportCap = exportCapacityMW > 0 ? exportCapacityMW : Infinity;
 
   // Dispatch loop
   for (let idx = 0; idx < n; idx++) {
@@ -888,6 +901,7 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
         }
       }
       totalCurtailedMWh += excess;
+      totalExportedMWh += Math.min(excess, exportCap);
     } else {
       let excess = -gap;
 
@@ -909,6 +923,7 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
       }
 
       totalCurtailedMWh += excess;
+      totalExportedMWh += Math.min(excess, exportCap);
     }
 
     totalDemandMWh += demand;
@@ -930,7 +945,7 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
   const finalBatterySocPct = fp.batteryCapacityMWh > 0 ? (batterySOC / fp.batteryCapacityMWh) * 100 : 0;
 
   return {
-    totalDemandMWh, totalRenewableDemandMWh, totalUnmetMWh, totalCurtailedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
+    totalDemandMWh, totalRenewableDemandMWh, totalUnmetMWh, totalCurtailedMWh, totalExportedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
     totalBackupMWh, hoursWithBackup, maxBackupGenMW, maxBackupTimestamp, totalHydroSavedMWh, totalHydroPumpedMWh,
     finalHydroSocPct, finalBatterySocPct,
   };

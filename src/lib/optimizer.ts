@@ -12,6 +12,7 @@ export function computeTotalCost(
   totalUnmetMWh = 0,
   totalDemandMWh = 0,  // Total system demand (for LCOE denominator)
   simHours = 8760,
+  totalExportedMWh = 0,
 ): CostBreakdown {
   // simYears: how many years the simulation covers (for annualizing sim totals)
   const simYears = Math.max(1, simHours / 8760);
@@ -41,7 +42,8 @@ export function computeTotalCost(
   const annualFactor = costParams.amortizationYears / simYears;
   const backupOpex = totalBackupMWh * costParams.backupCostPerMWh * annualFactor;
   // Export revenue offsets cost (annualized)
-  const exportRevenue = totalCurtailedMWh * costParams.exportPricePerMWh * annualFactor;
+  // Revenue only from exported energy (capped by interconnection capacity), not all curtailed
+  const exportRevenue = (totalExportedMWh > 0 ? totalExportedMWh : totalCurtailedMWh) * costParams.exportPricePerMWh * annualFactor;
   // Capacity payment revenue for gas turbine availability (annualized)
   const capacityRevenue = params.backupPowerMW * costParams.capacityPaymentPerKWYear * 1000 * costParams.amortizationYears;
   const totalCost = solarCapex + windCapex + solarOpex + windOpex + batteryCapex + batteryPowerCapex + batteryOpex + backupCapex + backupOpex - exportRevenue - capacityRevenue;
@@ -191,7 +193,7 @@ function evaluateConfig(
     simParams, costParams,
     stats.totalBackupMWh, stats.totalCurtailedMWh,
     stats.totalUnmetMWh, stats.totalDemandMWh,
-    pre.length,
+    pre.length, stats.totalExportedMWh,
   );
 
   // Hard constraint: penalize unmet demand heavily so optimizer avoids it

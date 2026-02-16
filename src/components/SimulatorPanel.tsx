@@ -158,7 +158,7 @@ export function SimulatorPanel({
       params, costParams,
       simResult.stats.totalBackupMWh, simResult.stats.totalCurtailedMWh,
       simResult.stats.totalUnmetMWh, simResult.stats.totalDemandMWh,
-      simResult.hours.length,
+      simResult.hours.length, simResult.stats.totalExportedMWh,
     );
   }, [params, costParams, simResult]);
 
@@ -480,6 +480,14 @@ export function SimulatorPanel({
               onChange={(v) => updateCost({ exportPricePerMWh: v })}
               min={0}
               step={5}
+            />
+            <NumberInput
+              label="Export Capacity"
+              value={params.exportCapacityMW}
+              unit="MW"
+              onChange={(v) => update({ exportCapacityMW: v })}
+              min={0}
+              step={100}
             />
             <NumberInput
               label="Capacity Payment"

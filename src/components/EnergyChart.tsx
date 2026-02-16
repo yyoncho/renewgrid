@@ -542,6 +542,12 @@ function SimStatsBar({ stats, totalHours, year, simParams, costParams, onChartVi
         <span className="sim-stat-label">Curtailed</span>
         <span className="sim-stat-value">{formatGWh(stats.totalCurtailedMWh)}</span>
       </div>
+      {stats.totalExportedMWh > 0 && stats.totalExportedMWh < stats.totalCurtailedMWh && (
+        <div className="sim-stat">
+          <span className="sim-stat-label">Exported</span>
+          <span className="sim-stat-value">{formatGWh(stats.totalExportedMWh)}</span>
+        </div>
+      )}
       {stats.totalBackupMWh > 0 && (
         <div className="sim-stat">
           <span className="sim-stat-label">Backup used</span>

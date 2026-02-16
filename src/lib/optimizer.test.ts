@@ -135,6 +135,34 @@ describe('computeTotalCost', () => {
     expect(withExport.lcoe).toBeLessThan(noExport.lcoe);
   });
 
+  it('export capacity limits revenue to interconnection cap', () => {
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2,
+      windScale: 1,
+      batteryPowerMW: 0,
+      batteryCapacityMWh: 0,
+      backupPowerMW: 0,
+    };
+    const totalDemandMWh = 8760 * 5000;
+    const curtailedMWh = 1_000_000;
+    const exportedMWh = 500_000; // half of curtailed (capped by interconnection)
+    const costParams = { ...ZERO_OPEX_COST, exportPricePerMWh: 30 };
+
+    // Without export cap: revenue based on all curtailed
+    const unlimited = computeTotalCost(
+      params, costParams, 0, curtailedMWh, 0, totalDemandMWh, 8760, curtailedMWh,
+    );
+    // With export cap: revenue based only on exported portion
+    const capped = computeTotalCost(
+      params, costParams, 0, curtailedMWh, 0, totalDemandMWh, 8760, exportedMWh,
+    );
+
+    expect(capped.exportRevenue).toBeLessThan(unlimited.exportRevenue);
+    expect(capped.exportRevenue).toBeCloseTo(unlimited.exportRevenue / 2);
+    expect(capped.lcoe).toBeGreaterThan(unlimited.lcoe);
+  });
+
   it('solar CAPEX only charges for added capacity above 1x', () => {
     const params: SimulatorParams = {
       ...BASE_PARAMS,
