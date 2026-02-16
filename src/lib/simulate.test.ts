@@ -228,3 +228,154 @@ describe('simulate', () => {
     }
   });
 });
+
+/** Helper: generate N hours starting from a base timestamp */
+function makeHours(
+  specs: Array<{ demand: number; gen?: Partial<Record<GenerationKey, number>> }>,
+): HourlyRecord[] {
+  return specs.map((s, i) =>
+    makeHour(`2025-01-01T${String(i).padStart(2, '0')}:00`, s.demand, s.gen ?? {}),
+  );
+}
+
+describe('pre-charging', () => {
+  it('hydro charges battery when backup is used ahead', () => {
+    // Hours 0-1: small 100 MW gap (hydro can cover + spare hydro charges battery).
+    // Hours 2-3: 1000 MW gap requiring backup.
+    // Look-ahead from hour 0 sees backup usage → hydro-first, spare hydro charges battery.
+    const data = makeHours([
+      { demand: 1100, gen: { solar: 1000 } },  // hour 0: 100 MW gap
+      { demand: 1100, gen: { solar: 1000 } },  // hour 1: 100 MW gap
+      { demand: 2000, gen: { solar: 1000 } },  // hour 2: 1000 MW gap
+      { demand: 2000, gen: { solar: 1000 } },  // hour 3: 1000 MW gap
+    ]);
+    const params: SimulatorParams = {
+      ...BASE,
+      hydroPowerMW: 500,
+      hydroCapacityGWh: 1,       // 1000 MWh capacity
+      hydroInitialSocPct: 50,    // 500 MWh initial
+      batteryPowerMW: 500,
+      batteryCapacityMWh: 2000,
+      backupPowerMW: 2000,
+    };
+    const result = simulate(data, { ...params, batteryInitialSocPct: 0 } as SimulatorParams);
+
+    // Hours 0-1: gap exists, look-ahead sees backup used at hours 2-3.
+    // In the "backupUsed" path: hydro covers gap, spare hydro charges battery.
+    const batteryChargedEarly = result.hours[0]!.batteryChargeIn + result.hours[1]!.batteryChargeIn;
+    expect(batteryChargedEarly).toBeGreaterThan(0);
+    // Hydro should be dispatched (covers 100 MW gap + charges battery)
+    expect(result.hours[0]!.hydroDispatch).toBeGreaterThan(0);
+  });
+
+  it('battery preserved when unmet demand is ahead and hydro+backup can cover current gap', () => {
+    // Hour 0: 500 MW gap (backup can cover).
+    // Hours 1-2: balanced.
+    // Hour 3: massive 10000 MW gap, backup (3000 MW) can't cover → unmet demand.
+    const data = makeHours([
+      { demand: 1500, gen: { solar: 1000 } },     // hour 0: 500 MW gap
+      { demand: 1000, gen: { solar: 1000 } },     // hour 1: balanced
+      { demand: 1000, gen: { solar: 1000 } },     // hour 2: balanced
+      { demand: 10000, gen: { solar: 0 } },       // hour 3: 10000 MW gap → unmet
+    ]);
+    const params: SimulatorParams = {
+      ...BASE,
+      batteryPowerMW: 1000,
+      batteryCapacityMWh: 5000,
+      backupPowerMW: 3000,
+    };
+    const result = simulate(data, params);
+
+    // Hour 0: look-ahead sees unmet demand at hour 3 → preserve battery.
+    // Backup should cover the 500 MW gap, battery should NOT discharge.
+    expect(result.hours[0]!.batteryDischarge).toBe(0);
+    expect(result.hours[0]!.backupGen).toBeGreaterThanOrEqual(500);
+  });
+
+  it('battery discharged as last resort when hydro+backup cannot fully cover', () => {
+    // Hour 0: 2000 MW gap. Hour 1: 8000 MW gap (unmet ahead).
+    // Backup 1000 MW + battery 500 MW can't cover 2000, so 500 unmet.
+    const data = makeHours([
+      { demand: 2000, gen: { solar: 0 } },        // hour 0: 2000 MW gap
+      { demand: 8000, gen: { solar: 0 } },        // hour 1: 8000 MW gap → unmet
+    ]);
+    const params: SimulatorParams = {
+      ...BASE,
+      batteryPowerMW: 500,
+      batteryCapacityMWh: 2000,
+      backupPowerMW: 1000,
+    };
+    const result = simulate(data, params);
+
+    // Hour 0: unmet ahead → preserve battery. Backup covers 1000, gap remains 1000.
+    // Battery as last resort: 500 MW (power-limited). Unmet: 500 MW.
+    expect(result.hours[0]!.backupGen).toBeGreaterThanOrEqual(1000);
+    expect(result.hours[0]!.batteryDischarge).toBe(500);
+    expect(result.hours[0]!.unmetDemand).toBe(500);
+  });
+
+  it('backup charges battery at full power when unmet demand is ahead', () => {
+    // Hour 0: 1000 MW gap. Hour 1: balanced. Hour 2: massive gap → unmet.
+    // Backup has 5000 MW, only needs 1000 for gap → 4000 spare for charging
+    // (limited by battery power 2000 MW).
+    const data = makeHours([
+      { demand: 2000, gen: { solar: 1000 } },     // hour 0: 1000 MW gap
+      { demand: 1000, gen: { solar: 1000 } },     // hour 1: balanced
+      { demand: 15000, gen: { solar: 0 } },       // hour 2: 15000 MW gap → unmet
+    ]);
+    const params: SimulatorParams = {
+      ...BASE,
+      batteryPowerMW: 2000,
+      batteryCapacityMWh: 10000,
+      backupPowerMW: 5000,
+    };
+    const result = simulate(data, { ...params, batteryInitialSocPct: 0 } as SimulatorParams);
+
+    // Hour 0: backup covers 1000 gap + charges battery with spare capacity.
+    // backupGen should be > 1000 (gap) because spare backup charges battery.
+    expect(result.hours[0]!.backupGen).toBeGreaterThan(1000);
+    expect(result.hours[0]!.batteryChargeIn).toBeGreaterThan(0);
+  });
+
+  it('backup pre-charges battery during surplus hours when gap is ahead', () => {
+    // Hour 0: 500 MW surplus (gen > demand). Hour 1: balanced. Hour 2: massive gap → unmet.
+    const data = makeHours([
+      { demand: 500, gen: { solar: 1000 } },      // hour 0: 500 MW surplus
+      { demand: 1000, gen: { solar: 1000 } },     // hour 1: balanced
+      { demand: 15000, gen: { solar: 0 } },       // hour 2: 15000 MW gap → unmet
+    ]);
+    const params: SimulatorParams = {
+      ...BASE,
+      batteryPowerMW: 2000,
+      batteryCapacityMWh: 10000,
+      backupPowerMW: 3000,
+    };
+    const result = simulate(data, { ...params, batteryInitialSocPct: 0 } as SimulatorParams);
+
+    // Hour 0 has surplus, but look-ahead sees unmet demand → backup starts to charge battery.
+    expect(result.hours[0]!.backupGen).toBeGreaterThan(0);
+    expect(result.hours[0]!.batteryChargeIn).toBeGreaterThan(0);
+  });
+
+  it('no pre-charging when no stress ahead', () => {
+    // All hours: 200 MW gap, easily covered by battery (full) or backup.
+    // No backup usage ahead, no unmet demand → normal dispatch.
+    const data = makeHours([
+      { demand: 1200, gen: { solar: 1000 } },     // hour 0: 200 MW gap
+      { demand: 1200, gen: { solar: 1000 } },     // hour 1: 200 MW gap
+      { demand: 1200, gen: { solar: 1000 } },     // hour 2: 200 MW gap
+      { demand: 1200, gen: { solar: 1000 } },     // hour 3: 200 MW gap
+    ]);
+    const params: SimulatorParams = {
+      ...BASE,
+      batteryPowerMW: 1000,
+      batteryCapacityMWh: 5000,
+      backupPowerMW: 1000,
+    };
+    const result = simulate(data, params);
+
+    // Normal dispatch: battery discharges to cover gap, no backup needed at all.
+    expect(result.hours[0]!.batteryDischarge).toBeGreaterThan(0);
+    expect(result.hours[0]!.backupGen).toBe(0);
+  });
+});
