@@ -240,7 +240,7 @@ export function simulate(
     // Route dispatchable hydro into reservoir storage (100% efficient)
     // Only save hydro that isn't needed to meet current demand — no point removing
     // generation we'd have to immediately re-dispatch.
-    const hydroDisplacementActive = hydroCapMWh > 0;
+    const hydroDisplacementActive = hydroCapMWh > 0 && params.hydroPowerMW > 0;
     const hydroRoom = hydroDisplacementActive ? hydroCapMWh - hydroSOC : 0;
     const surplus = Math.max(0, pre.totalGen - demand); // how much gen exceeds demand
     const saved = hydroDisplacementActive ? Math.min(hydroDispatchableGen, hydroRoom, surplus) : 0;
@@ -611,7 +611,7 @@ export interface FastSimParams {
 export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats {
   const n = pre.length;
   const { hydroCapMWh, hydroPowerMW, hydroPumpPowerMW, hydroPumpEfficiency, exportCapacityMW } = pre;
-  const hydroActive = hydroCapMWh > 0;
+  const hydroActive = hydroCapMWh > 0 && hydroPowerMW > 0;
 
   let batterySOC = pre.batteryInitialSocPct !== null
     ? fp.batteryCapacityMWh * (pre.batteryInitialSocPct / 100)
