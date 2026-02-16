@@ -178,6 +178,9 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
   }, [filteredSim]);
 
   const hasSim = simMap !== null && simMap.size > 0;
+  // Stats bar should show whenever a simulation result exists, even if the current
+  // year has no sim hours (e.g. sim range 2015-2020 but chart showing 2025).
+  const hasSimResult = simResult != null && simResult.hours.length > 0;
 
   const traces: Plotly.Data[] = [];
 
@@ -542,7 +545,7 @@ export function EnergyChart({ data, year, onYearChange, simParams, costParams, s
         }}
       />
 
-      {hasSim && simResult && <SimStatsBar stats={simResult.stats} totalHours={simResult.hours.length} year={year} simParams={simParams} costParams={costParams} onChartViewChange={onChartViewChange} />}
+      {hasSimResult && <SimStatsBar stats={simResult!.stats} totalHours={simResult!.hours.length} year={year} simParams={simParams} costParams={costParams} onChartViewChange={onChartViewChange} />}
     </div>
   );
 }
