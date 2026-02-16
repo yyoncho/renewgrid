@@ -241,7 +241,9 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
   };
 
   let bestLcoe = evaluate(current).lcoe;
-  const vars: OptVar[] = ['backupPowerMW', 'windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh'];
+  // Order: grow renewables+battery first, then adjust backup — this lets the optimizer
+  // build up renewables before trying to shrink backup (which needs renewable headroom).
+  const vars: OptVar[] = ['windScale', 'solarScale', 'batteryPowerMW', 'batteryCapacityMWh', 'backupPowerMW'];
 
   // Try growing a variable, with battery coupling for zero-start.
   // Returns the next value and any coupled battery variable info.
@@ -308,42 +310,67 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
     }
 
     if (!anyProgress) {
-      // Speculative phase: for each variable, tentatively grow it and try
-      // all other variables from that new state. Escapes plateaus where
-      // e.g. solar alone doesn't help but solar + battery does.
+      // Speculative phase: for each variable, tentatively change it (grow OR shrink)
+      // and try growing other variables from that new state. Escapes plateaus where
+      // e.g. solar alone doesn't help but solar + battery does, or where backup
+      // can't shrink alone but can shrink if renewables grow simultaneously.
       let specProgress = false;
 
       for (const leadVar of vars) {
-        const savedState = { ...current };
-        const { nextVal: leadNext } = growVar(leadVar, current);
-        current[leadVar] = leadNext;
+        const lo = leadVar === 'windScale' || leadVar === 'solarScale'
+          ? bounds[leadVar][0] : 0;
 
-        // Try growing other variables from the speculative state
-        let comboImproved = false;
-        for (const follower of vars) {
-          if (follower === leadVar) continue;
-          const followerOriginal = current[follower];
-          const { nextVal: followerNext, coupled: followerCoupled } = growVar(follower, current);
-          current[follower] = followerNext;
-
-          const result = evaluate(current);
-          if (result.lcoe < bestLcoe) {
-            bestLcoe = result.lcoe;
-            comboImproved = true;
-            // Keep this improvement, continue trying more followers
-          } else {
-            current[follower] = followerOriginal;
-            if (followerCoupled) current[followerCoupled.varName] = followerCoupled.original;
+        // Try both growing and shrinking the lead variable (including aggressive shrinks)
+        const leadMoves: number[] = [];
+        const { nextVal: leadGrow } = growVar(leadVar, { ...current });
+        leadMoves.push(leadGrow);
+        if (current[leadVar] > lo) {
+          // Small shrink (10%)
+          const shrunk = current[leadVar] / GROWTH_RATE;
+          leadMoves.push(shrunk <= lo * 1.01 ? lo : shrunk);
+          // Aggressive shrink (50%) — helps escape when current value is far from optimal
+          const halfVal = current[leadVar] / 2;
+          if (halfVal > lo * 1.01 && halfVal < shrunk * 0.95) {
+            leadMoves.push(halfVal);
           }
         }
 
-        if (comboImproved) {
-          specProgress = true;
-          break; // Found a productive speculative branch, return to main loop
-        } else {
-          // Revert speculative lead variable
-          Object.assign(current, savedState);
+        for (const leadVal of leadMoves) {
+          const savedState = { ...current };
+          current[leadVar] = leadVal;
+
+          // Try growing other variables from the speculative state.
+          // Allow multiple growth steps per follower to compensate for large lead changes.
+          let comboImproved = false;
+          for (const follower of vars) {
+            if (follower === leadVar) continue;
+            for (let step = 0; step < 20; step++) {
+              const followerOriginal = current[follower];
+              const { nextVal: followerNext, coupled: followerCoupled } = growVar(follower, current);
+              current[follower] = followerNext;
+
+              const result = evaluate(current);
+              if (result.lcoe < bestLcoe) {
+                bestLcoe = result.lcoe;
+                comboImproved = true;
+              } else {
+                current[follower] = followerOriginal;
+                if (followerCoupled) current[followerCoupled.varName] = followerCoupled.original;
+                break; // This follower can't improve further
+              }
+            }
+          }
+
+          if (comboImproved) {
+            specProgress = true;
+            break; // Found a productive speculative branch, return to main loop
+          } else {
+            // Revert speculative lead variable
+            Object.assign(current, savedState);
+          }
         }
+
+        if (specProgress) break;
       }
 
       if (!specProgress) break; // Truly stuck
@@ -351,6 +378,59 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
 
     if (iteration % 10 === 0) {
       onProgress?.(iteration, 1000, bestLcoe, current);
+    }
+  }
+
+  // Post-convergence restart: try starting from current renewables but zero backup.
+  // The initial seed starts backup at peak power, which can trap the optimizer
+  // in a high-backup local minimum when backup CAPEX is extreme. By keeping
+  // the already-optimized renewables/battery and dropping backup, the optimizer
+  // only needs to grow renewables to compensate (not start from scratch).
+  {
+    const altStart: Record<OptVar, number> = {
+      windScale: current.windScale,
+      solarScale: current.solarScale,
+      batteryPowerMW: current.batteryPowerMW,
+      batteryCapacityMWh: current.batteryCapacityMWh,
+      backupPowerMW: 0, // Drop backup, keep current renewables
+    };
+    let altLcoe = evaluate(altStart).lcoe;
+
+    // Quick greedy convergence from zero-backup starting point
+    for (let iter = 0; iter < 500; iter++) {
+      let progress = false;
+      for (const v of vars) {
+        const orig = altStart[v];
+        const vLo = v === 'windScale' || v === 'solarScale' ? bounds[v][0] : 0;
+
+        const { nextVal, coupled } = growVar(v, altStart);
+        altStart[v] = nextVal;
+        let r = evaluate(altStart);
+        if (r.lcoe < altLcoe) {
+          altLcoe = r.lcoe;
+          progress = true;
+        } else {
+          altStart[v] = orig;
+          if (coupled) altStart[coupled.varName] = coupled.original;
+          if (orig > vLo) {
+            const shrunk = orig / GROWTH_RATE;
+            altStart[v] = shrunk <= vLo * 1.01 ? vLo : shrunk;
+            r = evaluate(altStart);
+            if (r.lcoe < altLcoe) {
+              altLcoe = r.lcoe;
+              progress = true;
+            } else {
+              altStart[v] = orig;
+            }
+          }
+        }
+      }
+      if (!progress) break;
+    }
+
+    if (altLcoe < bestLcoe) {
+      Object.assign(current, altStart);
+      bestLcoe = altLcoe;
     }
   }
 

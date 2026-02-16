@@ -338,6 +338,34 @@ describe('Cost sensitivity', () => {
     console.log(`High export price: curtailed ${(optSim.stats.totalCurtailedMWh / 1000).toFixed(1)} GWh, exported ${(optSim.stats.totalExportedMWh / 1000).toFixed(1)} GWh (cap ${exportCapMW} MW), renewables ${(result.windScale + result.solarScale).toFixed(1)}×`);
   }, 60000);
 
+  it('extreme backup CAPEX produces LCOE below 500 EUR/MWh', () => {
+    // With backup turbine CAPEX at 50000 EUR/kW (100x normal), the optimizer
+    // should reduce backup capacity by building more renewables+battery,
+    // not just accept the same config at absurd cost.
+    const defaultResult = runOptimize();
+    const extremeResult = runOptimize({ backupCapexPerKW: 50000 });
+
+    // LCOE must be finite and reasonable — not > 500 EUR/MWh
+    expect(extremeResult.breakdown.lcoe).toBeGreaterThan(0);
+    expect(extremeResult.breakdown.lcoe).toBeLessThan(500);
+    expect(isFinite(extremeResult.breakdown.lcoe)).toBe(true);
+
+    // Should build less or equal backup than default (backup is expensive)
+    expect(extremeResult.backupPowerMW).toBeLessThanOrEqual(defaultResult.backupPowerMW);
+
+    console.log(`Extreme backup CAPEX: LCOE ${extremeResult.breakdown.lcoe.toFixed(1)} (default ${defaultResult.breakdown.lcoe.toFixed(1)}), backup ${extremeResult.backupPowerMW}MW (default ${defaultResult.backupPowerMW}MW)`);
+  }, 60000);
+
+  it('extreme backup fuel cost produces LCOE below 500 EUR/MWh', () => {
+    const extremeResult = runOptimize({ backupCostPerMWh: 50000 });
+
+    expect(extremeResult.breakdown.lcoe).toBeGreaterThan(0);
+    expect(extremeResult.breakdown.lcoe).toBeLessThan(500);
+    expect(isFinite(extremeResult.breakdown.lcoe)).toBe(true);
+
+    console.log(`Extreme backup fuel: LCOE ${extremeResult.breakdown.lcoe.toFixed(1)}, backup ${extremeResult.backupPowerMW}MW, backupMWh in cost=${extremeResult.breakdown.backupOpex.toFixed(0)}`);
+  }, 60000);
+
   it('cheap solar + cheap battery together yields significantly lower LCOE', () => {
     const defaultResult = runOptimize();
     const cheapComboResult = runOptimize({ solarCostPerKW: 100, batteryCostPerKWh: 30, batteryPowerCostPerKW: 30 });

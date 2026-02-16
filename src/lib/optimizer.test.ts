@@ -476,6 +476,62 @@ describe('CRF and LCOE consistency', () => {
   });
 });
 
+describe('LCOE with extreme costs', () => {
+  it('extreme backup CAPEX produces finite LCOE proportional to cost', () => {
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2,
+      windScale: 2,
+      batteryPowerMW: 1000,
+      batteryCapacityMWh: 5000,
+      backupPowerMW: 5000,
+    };
+    const totalDemandMWh = 8760 * 5000;
+
+    const normal = computeTotalCost(
+      params, { ...DEFAULT_COST_PARAMS, backupCapexPerKW: 500 },
+      1_000_000, 500_000, 0, totalDemandMWh,
+    );
+    const extreme = computeTotalCost(
+      params, { ...DEFAULT_COST_PARAMS, backupCapexPerKW: 50000 },
+      1_000_000, 500_000, 0, totalDemandMWh,
+    );
+
+    expect(isFinite(normal.lcoe)).toBe(true);
+    expect(isFinite(extreme.lcoe)).toBe(true);
+    expect(normal.lcoe).toBeGreaterThan(0);
+    expect(extreme.lcoe).toBeGreaterThan(normal.lcoe);
+    // Backup CAPEX should be 100x larger
+    expect(extreme.backupCapex).toBeCloseTo(normal.backupCapex * 100);
+  });
+
+  it('extreme backup fuel cost produces finite LCOE', () => {
+    const params: SimulatorParams = {
+      ...BASE_PARAMS,
+      solarScale: 2,
+      windScale: 2,
+      batteryPowerMW: 1000,
+      batteryCapacityMWh: 5000,
+      backupPowerMW: 5000,
+    };
+    const totalDemandMWh = 8760 * 5000;
+
+    const normal = computeTotalCost(
+      params, { ...DEFAULT_COST_PARAMS, backupCostPerMWh: 120 },
+      1_000_000, 0, 0, totalDemandMWh,
+    );
+    const extreme = computeTotalCost(
+      params, { ...DEFAULT_COST_PARAMS, backupCostPerMWh: 50000 },
+      1_000_000, 0, 0, totalDemandMWh,
+    );
+
+    expect(isFinite(normal.lcoe)).toBe(true);
+    expect(isFinite(extreme.lcoe)).toBe(true);
+    expect(extreme.backupOpex).toBeGreaterThan(normal.backupOpex);
+    expect(extreme.lcoe).toBeGreaterThan(normal.lcoe);
+  });
+});
+
 describe('optimizer LCOE minimization', () => {
   it('builds massive renewables when backup fuel is extremely expensive', () => {
     // 24 hours: demand 1000 MW, solar covers most but not all
