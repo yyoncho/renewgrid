@@ -356,14 +356,20 @@ describe('Cost sensitivity', () => {
     console.log(`Extreme backup CAPEX: LCOE ${extremeResult.breakdown.lcoe.toFixed(1)} (default ${defaultResult.breakdown.lcoe.toFixed(1)}), backup ${extremeResult.backupPowerMW}MW (default ${defaultResult.backupPowerMW}MW)`);
   }, 60000);
 
-  it('extreme backup fuel cost produces LCOE below 500 EUR/MWh', () => {
+  it('extreme backup fuel cost achieves 100% renewable (zero backup)', () => {
     const extremeResult = runOptimize({ backupCostPerMWh: 50000 });
 
     expect(extremeResult.breakdown.lcoe).toBeGreaterThan(0);
     expect(extremeResult.breakdown.lcoe).toBeLessThan(500);
     expect(isFinite(extremeResult.breakdown.lcoe)).toBe(true);
 
-    console.log(`Extreme backup fuel: LCOE ${extremeResult.breakdown.lcoe.toFixed(1)}, backup ${extremeResult.backupPowerMW}MW, backupMWh in cost=${extremeResult.breakdown.backupOpex.toFixed(0)}`);
+    // With gas fuel at 50000 EUR/MWh, the optimizer must achieve 100% renewable:
+    // zero backup capacity and zero backup fuel usage (opex)
+    expect(extremeResult.backupPowerMW).toBe(0);
+    expect(extremeResult.breakdown.backupOpex).toBe(0);
+    expect(extremeResult.breakdown.backupCapex).toBe(0);
+
+    console.log(`Extreme backup fuel: LCOE ${extremeResult.breakdown.lcoe.toFixed(1)}, backup ${extremeResult.backupPowerMW}MW, backupOpex=${extremeResult.breakdown.backupOpex.toFixed(0)}`);
   }, 60000);
 
   it('cheap solar + cheap battery together yields significantly lower LCOE', () => {
