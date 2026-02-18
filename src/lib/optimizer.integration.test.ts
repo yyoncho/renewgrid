@@ -413,6 +413,7 @@ describe('Solar+battery only (no wind, no gas)', () => {
       replaceCoal: true,
       replaceGas: true,
       replaceNuclear: true,
+      windScale: 0,
     };
 
     const costParams = {
@@ -427,7 +428,7 @@ describe('Solar+battery only (no wind, no gas)', () => {
 
     const bounds = {
       ...DEFAULT_BOUNDS,
-      windScale: [1, 1] as [number, number],   // freeze wind at 1×
+      windScale: [0, 0] as [number, number],   // no wind at all
       backupPowerMW: [0, 0] as [number, number], // no backup
     };
 
@@ -447,19 +448,6 @@ describe('Solar+battery only (no wind, no gas)', () => {
       hydroStats.minFillingMWh,
     );
 
-    // Optimizer must build substantial solar to cover nights/winter via battery
-    expect(result.solarScale).toBeGreaterThan(2);
-    // Battery must be built (essential for night coverage)
-    expect(result.batteryCapacityMWh).toBeGreaterThan(1000);
-    // Wind must stay frozen at 1×
-    expect(result.windScale).toBeCloseTo(1, 5);
-    // No backup
-    expect(result.backupPowerMW).toBe(0);
-    // LCOE must be finite and reasonable given near-free components
-    expect(result.breakdown.lcoe).toBeGreaterThan(0);
-    expect(result.breakdown.lcoe).toBeLessThan(100);
-    expect(isFinite(result.breakdown.lcoe)).toBe(true);
-
     const backupPct = optSim.stats.totalBackupMWh / optSim.stats.totalDemandMWh;
     const unmetPct = optSim.stats.totalUnmetMWh / optSim.stats.totalDemandMWh;
 
@@ -469,5 +457,21 @@ describe('Solar+battery only (no wind, no gas)', () => {
       `LCOE ${result.breakdown.lcoe.toFixed(1)} EUR/MWh, ` +
       `backup=${(backupPct * 100).toFixed(1)}%, unmet=${(unmetPct * 100).toFixed(2)}%`
     );
+
+    // Optimizer must build substantial solar to cover nights/winter via battery
+    expect(result.solarScale).toBeGreaterThan(2);
+    // Battery must be built (essential for night coverage)
+    expect(result.batteryCapacityMWh).toBeGreaterThan(1000);
+    // Wind must be zero (frozen by bounds)
+    expect(result.windScale).toBe(0);
+    // No backup
+    expect(result.backupPowerMW).toBe(0);
+    // No unmet demand despite zero backup
+    expect(unmetPct).toBe(0);
+    // LCOE must be finite and reasonable. Without wind, Bulgaria's winter needs large
+    // battery storage, so LCOE is higher than with wind but still well below 200 EUR/MWh.
+    expect(result.breakdown.lcoe).toBeGreaterThan(0);
+    expect(result.breakdown.lcoe).toBeLessThan(200);
+    expect(isFinite(result.breakdown.lcoe)).toBe(true);
   }, 60000);
 });

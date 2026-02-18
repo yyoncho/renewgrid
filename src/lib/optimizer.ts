@@ -282,6 +282,8 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       const originalVal = current[varName];
       const lo = varName === 'windScale' || varName === 'solarScale'
         ? bounds[varName][0] : 0;
+      const hi = bounds[varName][1];
+      if (lo >= hi) continue; // fixed bound — don't touch this variable
 
       // Try growing
       const { nextVal, coupled } = growVar(varName, current);
@@ -322,6 +324,8 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       for (const leadVar of vars) {
         const lo = leadVar === 'windScale' || leadVar === 'solarScale'
           ? bounds[leadVar][0] : 0;
+        const hi = bounds[leadVar][1];
+        if (lo >= hi) continue; // fixed bound — skip as lead
 
         // Try both growing and shrinking the lead variable (including aggressive shrinks)
         const leadMoves: number[] = [];
@@ -347,6 +351,9 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
           let comboImproved = false;
           for (const follower of vars) {
             if (follower === leadVar) continue;
+            const followerLo = follower === 'windScale' || follower === 'solarScale'
+              ? bounds[follower][0] : 0;
+            if (followerLo >= bounds[follower][1]) continue; // fixed bound
             for (let step = 0; step < 20; step++) {
               const followerOriginal = current[follower];
               const { nextVal: followerNext, coupled: followerCoupled } = growVar(follower, current);
@@ -408,6 +415,7 @@ export function optimize(config: OptimizeConfig): OptimizeResult {
       for (const v of renewableVars) {
         const orig = altStart[v];
         const vLo = v === 'windScale' || v === 'solarScale' ? bounds[v][0] : 0;
+        if (vLo >= bounds[v][1]) continue; // fixed bound
 
         const { nextVal, coupled } = growVar(v, altStart);
         altStart[v] = nextVal;
