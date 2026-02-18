@@ -1,6 +1,7 @@
 import { useState, useCallback, useMemo } from 'react';
 import type { SimulatorParams } from '../types/simulator';
 import type { CostParams, CostBreakdown } from '../types/optimizer';
+import { DEFAULT_COST_PARAMS } from '../types/optimizer';
 import type { HydroStats } from '../types';
 import type { OptimizerProgress, OptimizerResult, OptimizerStatus } from '../hooks/useOptimizer';
 import type { SimStats } from '../lib/simulate';
@@ -513,6 +514,12 @@ export function SimulatorPanel({
               min={0}
               step={100}
             />
+            <button
+              className="sim-reset-btn"
+              onClick={() => onCostParamsChange(DEFAULT_COST_PARAMS)}
+            >
+              Reset to defaults
+            </button>
           </div>
         )}
 
