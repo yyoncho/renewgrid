@@ -9,10 +9,11 @@ export function computeTotalCost(
   costParams: CostParams,
   totalBackupMWh: number,
   totalCurtailedMWh = 0,
-  totalUnmetMWh = 0,
-  totalDemandMWh = 0,  // Total system demand (for LCOE denominator)
+  _totalUnmetMWh = 0,  // Kept for API compatibility; unmet demand is penalized via UNMET_PENALTY_PER_MWH
+  totalDemandMWh = 0,  // Total system demand (for LCOE denominator fallback)
   simHours = 8760,
   totalExportedMWh = 0,
+  lcoeDenominatorMWh = 0,
 ): CostBreakdown {
   // simYears: how many years the simulation covers (for annualizing sim totals)
   const simYears = Math.max(1, simHours / 8760);
@@ -47,10 +48,11 @@ export function computeTotalCost(
   // Capacity payment revenue for gas turbine availability (annualized)
   const capacityRevenue = params.backupPowerMW * costParams.capacityPaymentPerKWYear * 1000 * costParams.amortizationYears;
   const totalCost = solarCapex + windCapex + solarOpex + windOpex + batteryCapex + batteryPowerCapex + batteryOpex + backupCapex + backupOpex - exportRevenue - capacityRevenue;
-  // LCOE: total lifetime cost / total energy actually served to consumers
-  const annualServedMWh = Math.max(0, totalDemandMWh - totalUnmetMWh) / simYears;
-  const lifetimeServedMWh = annualServedMWh * costParams.amortizationYears;
-  const lcoe = lifetimeServedMWh > 0 ? totalCost / lifetimeServedMWh : (totalCost > 0 ? Infinity : 0);
+  // LCOE: total lifetime cost / total replaced energy (or total demand if nothing replaced)
+  const effectiveDenominatorMWh = lcoeDenominatorMWh > 0 ? lcoeDenominatorMWh : totalDemandMWh;
+  const annualReplacedMWh = effectiveDenominatorMWh / simYears;
+  const lifetimeReplacedMWh = annualReplacedMWh * costParams.amortizationYears;
+  const lcoe = lifetimeReplacedMWh > 0 ? totalCost / lifetimeReplacedMWh : (totalCost > 0 ? Infinity : 0);
   return {
     solarCapex,
     windCapex,
@@ -194,6 +196,7 @@ function evaluateConfig(
     stats.totalBackupMWh, stats.totalCurtailedMWh,
     stats.totalUnmetMWh, stats.totalDemandMWh,
     pre.length, stats.totalExportedMWh,
+    pre.totalReplacedSourcesMWh,
   );
 
   // Hard constraint: penalize unmet demand heavily so optimizer avoids it

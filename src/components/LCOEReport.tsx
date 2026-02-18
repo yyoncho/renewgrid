@@ -29,6 +29,7 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
     stats.totalBackupMWh, stats.totalCurtailedMWh,
     stats.totalUnmetMWh, stats.totalDemandMWh,
     simHours, stats.totalExportedMWh,
+    stats.totalReplacedSourcesMWh ?? 0,
   ), [simParams, costParams, stats, simHours]);
 
   const simYears = Math.max(1, simHours / 8760);

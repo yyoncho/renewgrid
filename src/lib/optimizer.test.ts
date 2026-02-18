@@ -199,13 +199,13 @@ describe('LCOE', () => {
     expect(cost.lcoe).toBe(0);
   });
 
-  it('LCOE uses served demand (total minus unmet)', () => {
-    // totalDemand=10000, unmet=2000 → served=8000
-    // LCOE = totalCost / (8000 * 25)
+  it('LCOE uses totalDemandMWh as denominator (not subtracting unmet)', () => {
+    // totalDemand=10000, unmet=2000 → denominator is still totalDemandMWh=10000
+    // (unmet demand is penalized separately via UNMET_PENALTY_PER_MWH, not subtracted from denominator)
     const params: SimulatorParams = { ...ZERO_PARAMS, backupPowerMW: 1000 };
     const cost = computeTotalCost(params, ZERO_OPEX_COST, 0, 0, 2000, 10000);
-    const servedLifetime = (10000 - 2000) * ZERO_OPEX_COST.amortizationYears;
-    expect(cost.lcoe).toBeCloseTo(cost.totalCost / servedLifetime);
+    const denominatorLifetime = 10000 * ZERO_OPEX_COST.amortizationYears;
+    expect(cost.lcoe).toBeCloseTo(cost.totalCost / denominatorLifetime);
   });
 
   it('export revenue lowers LCOE', () => {

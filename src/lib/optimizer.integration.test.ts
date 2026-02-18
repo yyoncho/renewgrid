@@ -39,6 +39,8 @@ function computeBaselineLcoe(
     probeSim.stats.totalUnmetMWh,
     probeSim.stats.totalDemandMWh,
     yearData.data.length,
+    0,
+    probeSim.stats.totalReplacedSourcesMWh,
   );
   return baselineCost.lcoe;
 }
@@ -180,7 +182,8 @@ describe('Optimizer integration tests with real data', () => {
       { ...simParams, backupPowerMW: Math.ceil(baseStats.maxBackupGenMW) },
       DEFAULT_COST_PARAMS,
       baseStats.totalBackupMWh, baseStats.totalCurtailedMWh,
-      baseStats.totalUnmetMWh, baseStats.totalDemandMWh, pre.length,
+      baseStats.totalUnmetMWh, baseStats.totalDemandMWh, pre.length, 0,
+      pre.totalReplacedSourcesMWh,
     );
 
     // Add ~1 GW solar (scale from 1× to ~1.5×, assuming ~2GW installed)
@@ -190,7 +193,8 @@ describe('Optimizer integration tests with real data', () => {
       { ...simParams, solarScale: 1.5, backupPowerMW: Math.ceil(moreStats.maxBackupGenMW) },
       DEFAULT_COST_PARAMS,
       moreStats.totalBackupMWh, moreStats.totalCurtailedMWh,
-      moreStats.totalUnmetMWh, moreStats.totalDemandMWh, pre.length,
+      moreStats.totalUnmetMWh, moreStats.totalDemandMWh, pre.length, 0,
+      pre.totalReplacedSourcesMWh,
     );
 
     // Adding solar should reduce LCOE (solar LCOE ~40 displaces backup at 120)

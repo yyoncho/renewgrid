@@ -46,6 +46,7 @@ export interface SimStats {
   totalHydroPumpedMWh: number;
   finalHydroSocPct: number;
   finalBatterySocPct: number;
+  totalReplacedSourcesMWh: number;
 }
 
 export interface HydroDefaults {
@@ -140,6 +141,7 @@ export function simulate(
   let maxBackupTimestamp = '';
   let totalHydroSavedMWh = 0;
   let totalHydroPumpedMWh = 0;
+  let totalReplacedSourcesMWh = 0;
 
   // --- Pass 1: Pre-compute generation and raw gaps ---
   const precomputed = simData.map((hour) => {
@@ -170,7 +172,17 @@ export function simulate(
     generation['other'] = historicalImport;
     totalGen = domesticGen + historicalImport;
 
-    return { t: hour.t, demand, generation, totalGen, hydroDispatchableGen };
+    // Compute replacedGen: sum of historical generation from zeroed-out sources
+    let replacedGen = 0;
+    if (params.replaceImport) replacedGen += (hour.other ?? 0);
+    for (const key of GENERATION_KEYS) {
+      if (key === 'other') continue;
+      if (params.replaceCoal && COAL_KEYS.has(key)) replacedGen += (hour[key] ?? 0);
+      if (params.replaceGas && GAS_KEYS.has(key)) replacedGen += (hour[key] ?? 0);
+      if (params.replaceNuclear && NUCLEAR_KEYS.has(key)) replacedGen += (hour[key] ?? 0);
+    }
+
+    return { t: hour.t, demand, generation, totalGen, hydroDispatchableGen, replacedGen };
   });
 
   // Look-ahead: simulate 72h forward with all dispatchable resources.
@@ -478,6 +490,7 @@ export function simulate(
     totalCurtailedMWh += curtailed;
     totalExportedMWh += exported;
     totalBackupMWh += backupGen;
+    totalReplacedSourcesMWh += pre.replacedGen;
     if (backupGen > 0) hoursWithBackup++;
     // Track peak based on gap-filling only (determines required backup capacity)
     if (backupForGap > maxBackupGenMW) { maxBackupGenMW = backupForGap; maxBackupTimestamp = pre.t; }
@@ -502,6 +515,7 @@ export function simulate(
     stats: {
       totalDemandMWh, totalRenewableDemandMWh, totalUnmetMWh, totalCurtailedMWh, totalExportedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
       totalBackupMWh, hoursWithBackup, maxBackupGenMW, maxBackupTimestamp, totalHydroSavedMWh, totalHydroPumpedMWh, finalHydroSocPct, finalBatterySocPct,
+      totalReplacedSourcesMWh,
     },
   };
 }
@@ -527,6 +541,7 @@ export interface PreprocessedData {
   hydroPumpEfficiency: number;
   exportCapacityMW: number;
   length: number;
+  totalReplacedSourcesMWh: number;
 }
 
 export function preprocessForOptimizer(
@@ -554,6 +569,7 @@ export function preprocessForOptimizer(
   const baseHydroDispatchable = new Float64Array(n);
   const baseImportGen = new Float64Array(n);
   const timestamps = new Array<string>(n);
+  let totalReplacedSourcesMWh = 0;
 
   for (let i = 0; i < n; i++) {
     const hour = simData[i]!;
@@ -564,13 +580,16 @@ export function preprocessForOptimizer(
     let solarGen = 0;
     let otherGen = 0;
     let hydroDisp = 0;
+    let replacedGen = 0;
+
+    if (params.replaceImport) replacedGen += (hour.other ?? 0);
 
     for (const key of GENERATION_KEYS) {
       if (key === 'other') continue;
       let value = hour[key] ?? 0;
-      if (params.replaceCoal && COAL_KEYS.has(key)) value = 0;
-      if (params.replaceGas && GAS_KEYS.has(key)) value = 0;
-      if (params.replaceNuclear && NUCLEAR_KEYS.has(key)) value = 0;
+      if (params.replaceCoal && COAL_KEYS.has(key)) { replacedGen += value; value = 0; }
+      if (params.replaceGas && GAS_KEYS.has(key)) { replacedGen += value; value = 0; }
+      if (params.replaceNuclear && NUCLEAR_KEYS.has(key)) { replacedGen += value; value = 0; }
 
       if (WIND_KEYS.has(key)) windGen += value;
       else if (SOLAR_KEYS.has(key)) solarGen += value;
@@ -580,6 +599,7 @@ export function preprocessForOptimizer(
       }
     }
 
+    totalReplacedSourcesMWh += replacedGen;
     baseWindGen[i] = windGen;
     baseSolarGen[i] = solarGen;
     baseOtherGen[i] = otherGen;
@@ -603,6 +623,7 @@ export function preprocessForOptimizer(
     hydroPumpEfficiency: params.hydroPumpEfficiency,
     exportCapacityMW: params.exportCapacityMW,
     length: n,
+    totalReplacedSourcesMWh,
   };
 }
 
@@ -956,5 +977,6 @@ export function simulateFast(pre: PreprocessedData, fp: FastSimParams): SimStats
     totalDemandMWh, totalRenewableDemandMWh, totalUnmetMWh, totalCurtailedMWh, totalExportedMWh, hoursWithUnmet, maxUnmetMW, maxUnmetTimestamp,
     totalBackupMWh, hoursWithBackup, maxBackupGenMW, maxBackupTimestamp, totalHydroSavedMWh, totalHydroPumpedMWh,
     finalHydroSocPct, finalBatterySocPct,
+    totalReplacedSourcesMWh: pre.totalReplacedSourcesMWh,
   };
 }

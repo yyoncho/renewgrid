@@ -160,6 +160,7 @@ export function SimulatorPanel({
       simResult.stats.totalBackupMWh, simResult.stats.totalCurtailedMWh,
       simResult.stats.totalUnmetMWh, simResult.stats.totalDemandMWh,
       simResult.hours.length, simResult.stats.totalExportedMWh,
+      simResult?.stats.totalReplacedSourcesMWh ?? 0,
     );
   }, [params, costParams, simResult]);
 
