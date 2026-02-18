@@ -401,3 +401,73 @@ describe('Cost sensitivity', () => {
     console.log(`Cheap solar+battery combo: LCOE ${cheapComboResult.breakdown.lcoe.toFixed(1)} vs default ${defaultResult.breakdown.lcoe.toFixed(1)} (${((1 - cheapComboResult.breakdown.lcoe / defaultResult.breakdown.lcoe) * 100).toFixed(0)}% reduction)`);
   }, 60000);
 });
+
+describe('Solar+battery only (no wind, no gas)', () => {
+  // Scenario: extremely cheap solar + batteries, wind frozen at 1×, no backup.
+  // Replaces all coal, gas, nuclear. Hydro + solar + battery must cover demand.
+  it('ultra-cheap solar+battery with no wind/gas achieves reasonable LCOE', () => {
+    const { yearData, hydroStats } = loadTestData();
+
+    const simParams = {
+      ...DEFAULT_PARAMS,
+      replaceCoal: true,
+      replaceGas: true,
+      replaceNuclear: true,
+    };
+
+    const costParams = {
+      ...DEFAULT_COST_PARAMS,
+      solarCostPerKW: 30,           // ~17× cheaper than default
+      batteryCostPerKWh: 15,        // ~8× cheaper than default
+      batteryPowerCostPerKW: 15,    // ~10× cheaper than default
+      windCostPerKW: 1e9,           // prohibitively expensive — no wind build-out
+      backupCostPerMWh: 1e9,        // prohibitively expensive — no gas backup
+      backupCapexPerKW: 1e9,
+    };
+
+    const bounds = {
+      ...DEFAULT_BOUNDS,
+      windScale: [1, 1] as [number, number],   // freeze wind at 1×
+      backupPowerMW: [0, 0] as [number, number], // no backup
+    };
+
+    const result = optimize({
+      costParams,
+      bounds,
+      baseSimParams: simParams,
+      data: yearData.data,
+      hydroFilling: yearData.hydroFilling,
+      historicalMinMWh: hydroStats.minFillingMWh,
+    });
+
+    const optSim = simulate(
+      yearData.data,
+      { ...simParams, ...result },
+      yearData.hydroFilling,
+      hydroStats.minFillingMWh,
+    );
+
+    // Optimizer must build substantial solar to cover nights/winter via battery
+    expect(result.solarScale).toBeGreaterThan(2);
+    // Battery must be built (essential for night coverage)
+    expect(result.batteryCapacityMWh).toBeGreaterThan(1000);
+    // Wind must stay frozen at 1×
+    expect(result.windScale).toBeCloseTo(1, 5);
+    // No backup
+    expect(result.backupPowerMW).toBe(0);
+    // LCOE must be finite and reasonable given near-free components
+    expect(result.breakdown.lcoe).toBeGreaterThan(0);
+    expect(result.breakdown.lcoe).toBeLessThan(100);
+    expect(isFinite(result.breakdown.lcoe)).toBe(true);
+
+    const backupPct = optSim.stats.totalBackupMWh / optSim.stats.totalDemandMWh;
+    const unmetPct = optSim.stats.totalUnmetMWh / optSim.stats.totalDemandMWh;
+
+    console.log(
+      `Ultra-cheap solar+battery (no wind/gas): Solar ${result.solarScale.toFixed(1)}×, ` +
+      `Battery ${result.batteryPowerMW.toFixed(0)}MW/${result.batteryCapacityMWh.toFixed(0)}MWh, ` +
+      `LCOE ${result.breakdown.lcoe.toFixed(1)} EUR/MWh, ` +
+      `backup=${(backupPct * 100).toFixed(1)}%, unmet=${(unmetPct * 100).toFixed(2)}%`
+    );
+  }, 60000);
+});
