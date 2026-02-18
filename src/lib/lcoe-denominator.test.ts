@@ -71,6 +71,32 @@ describe('LCOE denominator: totalReplacedSourcesMWh', () => {
     console.log(`replaceCoal only LCOE: partial=${lcoePartial.lcoe.toFixed(1)} EUR/MWh, fullDemand=${lcoeFullDemand.lcoe.toFixed(1)} EUR/MWh, replaced=${(result.stats.totalReplacedSourcesMWh/1e6).toFixed(2)} TWh`);
   }, 15000);
 
+  it('LCOE is not artificially low with replaceImport only (real data)', () => {
+    const { yearData, hydroStats } = loadTestData();
+    const params = { ...DEFAULT_PARAMS, replaceCoal: false, replaceGas: false, replaceNuclear: false, replaceImport: true, batteryPowerMW: 0, batteryCapacityMWh: 0, backupPowerMW: 1e9 };
+    const result = simulate(yearData.data, params, yearData.hydroFilling, hydroStats.minFillingMWh);
+    expect(result.stats.totalReplacedSourcesMWh).toBeGreaterThan(0);
+    const lcoePartial = computeTotalCost(
+      { ...params, backupPowerMW: Math.ceil(result.stats.maxBackupGenMW) },
+      DEFAULT_COST_PARAMS,
+      result.stats.totalBackupMWh, result.stats.totalCurtailedMWh,
+      result.stats.totalUnmetMWh, result.stats.totalDemandMWh,
+      yearData.data.length, 0,
+      result.stats.totalReplacedSourcesMWh,
+    );
+    const lcoeFullDemand = computeTotalCost(
+      { ...params, backupPowerMW: Math.ceil(result.stats.maxBackupGenMW) },
+      DEFAULT_COST_PARAMS,
+      result.stats.totalBackupMWh, result.stats.totalCurtailedMWh,
+      result.stats.totalUnmetMWh, result.stats.totalDemandMWh,
+      yearData.data.length, 0,
+      0,
+    );
+    expect(lcoePartial.lcoe).toBeGreaterThan(lcoeFullDemand.lcoe);
+    expect(lcoePartial.lcoe).toBeGreaterThan(30); // import is ~5-10% of demand → LCOE >> 13 EUR/MWh
+    console.log(`replaceImport only LCOE: partial=${lcoePartial.lcoe.toFixed(1)} EUR/MWh, fullDemand=${lcoeFullDemand.lcoe.toFixed(1)} EUR/MWh, replaced=${(result.stats.totalReplacedSourcesMWh/1e6).toFixed(2)} TWh`);
+  }, 15000);
+
   it('LCOE falls back to totalDemandMWh when lcoeDenominatorMWh=0', () => {
     const data = [makeHour('2025-01-01T00:00', 1000, { solar: 700, other: 300 })];
     const params = { ...DEFAULT_PARAMS, replaceCoal: false, replaceGas: false, replaceNuclear: false, replaceImport: false, batteryPowerMW: 0, batteryCapacityMWh: 0, backupPowerMW: 0, hydroPowerMW: 0, hydroCapacityGWh: 0, hydroInitialSocPct: 0, hydroPumpPowerMW: 0 };

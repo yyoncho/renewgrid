@@ -172,9 +172,16 @@ export function simulate(
     generation['other'] = historicalImport;
     totalGen = domesticGen + historicalImport;
 
-    // Compute replacedGen: sum of historical generation from zeroed-out sources
+    // Compute replacedGen: sum of historical generation from zeroed-out sources.
+    // Import = demand gap not covered by domestic generation (it's not stored in hour.other).
     let replacedGen = 0;
-    if (params.replaceImport) replacedGen += (hour.other ?? 0);
+    if (params.replaceImport) {
+      let origDomGen = 0;
+      for (const key of GENERATION_KEYS) {
+        if (key !== 'other') origDomGen += (hour[key] ?? 0);
+      }
+      replacedGen += Math.max(0, demand - origDomGen);
+    }
     for (const key of GENERATION_KEYS) {
       if (key === 'other') continue;
       if (params.replaceCoal && COAL_KEYS.has(key)) replacedGen += (hour[key] ?? 0);
@@ -582,7 +589,14 @@ export function preprocessForOptimizer(
     let hydroDisp = 0;
     let replacedGen = 0;
 
-    if (params.replaceImport) replacedGen += (hour.other ?? 0);
+    // Import = demand gap not covered by domestic generation (not stored in hour.other).
+    if (params.replaceImport) {
+      let origDomGen = 0;
+      for (const key of GENERATION_KEYS) {
+        if (key !== 'other') origDomGen += (hour[key] ?? 0);
+      }
+      replacedGen += Math.max(0, (hour.demand ?? 0) - origDomGen);
+    }
 
     for (const key of GENERATION_KEYS) {
       if (key === 'other') continue;
