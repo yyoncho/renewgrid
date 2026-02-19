@@ -165,22 +165,27 @@ export function simulate(
       if (HYDRO_DISPATCHABLE_KEYS.has(key)) hydroDispatchableGen += value;
     }
 
+    // Historical import: use hour.other when explicitly set (synthetic/test data),
+    // otherwise compute as demand-generation gap (real ENTSO-E data where other=null).
+    let origDomGen = 0;
+    for (const key of GENERATION_KEYS) {
+      if (key !== 'other') origDomGen += (hour[key] ?? 0);
+    }
+    const historicalImportAmount = hour.other != null
+      ? Math.max(0, hour.other)
+      : Math.max(0, demand - origDomGen);
+
     // When replacing import: zero out import so domestic gen must cover everything.
-    // When NOT replacing import: keep historical import fixed — battery/hydro/backup
-    // can dispatch to reduce reliance on it but cannot use MORE than was historically imported.
-    const historicalImport = params.replaceImport ? 0 : (hour.other ?? 0);
+    // When NOT replacing import: keep historical import fixed as free generation.
+    // This ensures backup only needs to cover the replaced sources, not historical imports.
+    const historicalImport = params.replaceImport ? 0 : historicalImportAmount;
     generation['other'] = historicalImport;
     totalGen = domesticGen + historicalImport;
 
     // Compute replacedGen: sum of historical generation from zeroed-out sources.
-    // Import = demand gap not covered by domestic generation (it's not stored in hour.other).
     let replacedGen = 0;
     if (params.replaceImport) {
-      let origDomGen = 0;
-      for (const key of GENERATION_KEYS) {
-        if (key !== 'other') origDomGen += (hour[key] ?? 0);
-      }
-      replacedGen += Math.max(0, demand - origDomGen);
+      replacedGen += historicalImportAmount;
     }
     for (const key of GENERATION_KEYS) {
       if (key === 'other') continue;
@@ -589,13 +594,18 @@ export function preprocessForOptimizer(
     let hydroDisp = 0;
     let replacedGen = 0;
 
-    // Import = demand gap not covered by domestic generation (not stored in hour.other).
+    // Historical import: use hour.other when explicitly set (synthetic/test data),
+    // otherwise compute as demand-generation gap (real ENTSO-E data where other=null).
+    let origDomGen = 0;
+    for (const key of GENERATION_KEYS) {
+      if (key !== 'other') origDomGen += (hour[key] ?? 0);
+    }
+    const historicalImportAmount = hour.other != null
+      ? Math.max(0, hour.other)
+      : Math.max(0, (hour.demand ?? 0) - origDomGen);
+
     if (params.replaceImport) {
-      let origDomGen = 0;
-      for (const key of GENERATION_KEYS) {
-        if (key !== 'other') origDomGen += (hour[key] ?? 0);
-      }
-      replacedGen += Math.max(0, (hour.demand ?? 0) - origDomGen);
+      replacedGen += historicalImportAmount;
     }
 
     for (const key of GENERATION_KEYS) {
@@ -618,8 +628,8 @@ export function preprocessForOptimizer(
     baseSolarGen[i] = solarGen;
     baseOtherGen[i] = otherGen;
     baseHydroDispatchable[i] = hydroDisp;
-    // Historical import: fixed per hour when not replacing import
-    baseImportGen[i] = params.replaceImport ? 0 : (hour.other ?? 0);
+    // Historical import: fixed free generation when not replacing import
+    baseImportGen[i] = params.replaceImport ? 0 : historicalImportAmount;
   }
 
   const hydroCapMWh = params.hydroCapacityGWh * 1000;
