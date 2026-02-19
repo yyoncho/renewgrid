@@ -419,12 +419,28 @@ export function SimulatorPanel({
               step={50}
             />
             <NumberInput
+              label="Solar O&M"
+              value={costParams.solarOpexPerKWYear}
+              unit="EUR/kW/yr"
+              onChange={(v) => updateCost({ solarOpexPerKWYear: v })}
+              min={0}
+              step={1}
+            />
+            <NumberInput
               label="Wind CAPEX"
               value={costParams.windCostPerKW}
               unit="EUR/kW"
               onChange={(v) => updateCost({ windCostPerKW: v })}
               min={0}
               step={50}
+            />
+            <NumberInput
+              label="Wind O&M"
+              value={costParams.windOpexPerKWYear}
+              unit="EUR/kW/yr"
+              onChange={(v) => updateCost({ windOpexPerKWYear: v })}
+              min={0}
+              step={1}
             />
             <NumberInput
               label="Battery CAPEX"
