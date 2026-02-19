@@ -236,6 +236,29 @@ export function SimulatorPanel({
       </section>
 
       <section className="sim-section">
+        <h3>Scale Renewables</h3>
+        <p className="sim-hint">Multiply current capacity (1x = as-is)</p>
+        <NumberInput
+          label="Wind"
+          value={params.windScale}
+          unit="x"
+          onChange={(v) => update({ windScale: v })}
+          min={0}
+          max={50}
+          step={0.5}
+        />
+        <NumberInput
+          label="Solar"
+          value={params.solarScale}
+          unit="x"
+          onChange={(v) => update({ solarScale: v })}
+          min={0}
+          max={50}
+          step={0.5}
+        />
+      </section>
+
+      <section className="sim-section">
         <h3>Battery Storage</h3>
         <NumberInput
           label="Power"
@@ -282,29 +305,6 @@ export function SimulatorPanel({
           unit="GWh"
           onChange={(v) => update({ hydroCapacityGWh: v })}
         />
-      </section>
-
-      <section className="sim-section">
-        <h3>Scale Renewables</h3>
-        <NumberInput
-          label="Wind"
-          value={params.windScale}
-          unit="x"
-          onChange={(v) => update({ windScale: v })}
-          min={0}
-          max={50}
-          step={0.5}
-        />
-        <NumberInput
-          label="Solar"
-          value={params.solarScale}
-          unit="x"
-          onChange={(v) => update({ solarScale: v })}
-          min={0}
-          max={50}
-          step={0.5}
-        />
-        <p className="sim-hint">Multiply current capacity (1x = as-is)</p>
       </section>
 
       <section className="sim-section">
