@@ -236,29 +236,6 @@ export function SimulatorPanel({
       </section>
 
       <section className="sim-section">
-        <h3>Scale Renewables</h3>
-        <p className="sim-hint">Multiply current capacity (1x = as-is)</p>
-        <NumberInput
-          label="Wind"
-          value={params.windScale}
-          unit="x"
-          onChange={(v) => update({ windScale: v })}
-          min={0}
-          max={50}
-          step={0.5}
-        />
-        <NumberInput
-          label="Solar"
-          value={params.solarScale}
-          unit="x"
-          onChange={(v) => update({ solarScale: v })}
-          min={0}
-          max={50}
-          step={0.5}
-        />
-      </section>
-
-      <section className="sim-section">
         <h3>Battery Storage</h3>
         <NumberInput
           label="Power"
@@ -313,15 +290,51 @@ export function SimulatorPanel({
           <button
             className="sim-gear-btn"
             onClick={() => setInitOpen(!initOpen)}
-            title="Initial state of charge"
+            title="Initial state and renewable scales"
           >
             {initOpen ? '\u2715' : '\u2699'}
           </button>
         </div>
-        <p className="sim-hint">Starting state of charge for storage</p>
+        <p className="sim-hint">Renewable scales and starting state of charge for storage</p>
 
         {initOpen && (
           <div className="sim-cost-settings">
+            <NumberInput
+              label="Wind Scale"
+              value={params.windScale}
+              unit="x"
+              onChange={(v) => update({ windScale: v })}
+              min={0}
+              max={50}
+              step={0.5}
+            />
+            <NumberInput
+              label="Solar Scale"
+              value={params.solarScale}
+              unit="x"
+              onChange={(v) => update({ solarScale: v })}
+              min={0}
+              max={50}
+              step={0.5}
+            />
+            <p className="sim-hint">Multiply current capacity (1x = as-is)</p>
+            <NumberInput
+              label="Installed Solar"
+              value={costParams.installedSolarMW}
+              unit="MW"
+              onChange={(v) => updateCost({ installedSolarMW: v })}
+              min={0}
+              step={100}
+            />
+            <NumberInput
+              label="Installed Wind"
+              value={costParams.installedWindMW}
+              unit="MW"
+              onChange={(v) => updateCost({ installedWindMW: v })}
+              min={0}
+              step={100}
+            />
+            <p className="sim-hint">Baseline capacities for cost calculations</p>
             <div className="sim-field">
               <label>Battery SOC</label>
               <div className="sim-input-row">
@@ -498,22 +511,6 @@ export function SimulatorPanel({
               onChange={(v) => updateCost({ capacityPaymentPerKWYear: v })}
               min={0}
               step={5}
-            />
-            <NumberInput
-              label="Installed Solar"
-              value={costParams.installedSolarMW}
-              unit="MW"
-              onChange={(v) => updateCost({ installedSolarMW: v })}
-              min={0}
-              step={100}
-            />
-            <NumberInput
-              label="Installed Wind"
-              value={costParams.installedWindMW}
-              unit="MW"
-              onChange={(v) => updateCost({ installedWindMW: v })}
-              min={0}
-              step={100}
             />
             <button
               className="sim-reset-btn"
