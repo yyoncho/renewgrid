@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import type { SimulatorParams } from '../types/simulator';
 import type { CostParams, CostBreakdown } from '../types/optimizer';
 import { DEFAULT_COST_PARAMS } from '../types/optimizer';
@@ -49,17 +49,35 @@ function NumberInput({
   max?: number;
   step?: number;
 }) {
+  const [displayValue, setDisplayValue] = useState(String(value));
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setDisplayValue(String(value));
+  }, [value]);
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const text = e.target.value;
+    setDisplayValue(text);
+
+    const numVal = Number(text);
+    if (!isNaN(numVal)) {
+      onChange(numVal);
+    }
+  };
+
   return (
     <div className="sim-field">
       <label>{label}</label>
       <div className="sim-input-row">
         <input
+          ref={inputRef}
           type="number"
-          value={value}
+          value={displayValue}
           min={min}
           max={max}
           step={step}
-          onChange={(e) => onChange(Number(e.target.value))}
+          onChange={handleChange}
         />
         <span className="sim-unit">{unit}</span>
       </div>
