@@ -114,7 +114,7 @@ export async function fetchDayAheadPrices(
     documentType: 'A44',
     periodStart: formatDate(periodStart),
     periodEnd: formatDate(periodEnd),
-    in_Domain: BULGARIA_EIC,
+    out_Domain: BULGARIA_EIC,
   });
   const url = `${BASE_URL}?${params}`;
   console.log(`  Fetching day-ahead prices: ${periodStart.getUTCFullYear()}`);
