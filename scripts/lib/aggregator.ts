@@ -5,6 +5,7 @@ export function aggregateToHourly(
   year: number,
   demandSeries: ParsedTimeSeries[],
   generationByType: Map<GenerationType, ParsedTimeSeries[]>,
+  priceSeries: ParsedTimeSeries[] = [],
 ): HourlyRecord[] {
   const startOfYear = new Date(Date.UTC(year, 0, 1));
   const startOfNextYear = new Date(Date.UTC(year + 1, 0, 1));
@@ -20,6 +21,7 @@ export function aggregateToHourly(
       buildHourlyMap(generationByType.get(genType) ?? [], startOfYear),
     );
   }
+  const prices = buildHourlyMap(priceSeries, startOfYear);
 
   const records: HourlyRecord[] = [];
   for (let h = 0; h < totalHours; h++) {
@@ -30,6 +32,9 @@ export function aggregateToHourly(
     };
     for (const genType of GENERATION_TYPES) {
       record[genType] = roundOrNull(genMaps.get(genType)!.get(h));
+    }
+    if (prices.size > 0) {
+      record.priceEUR = roundOrNull(prices.get(h));
     }
     records.push(record as unknown as HourlyRecord);
   }

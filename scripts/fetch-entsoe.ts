@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { fetchLoad, fetchAllGeneration, fetchHydroFilling } from './lib/api.js';
+import { fetchLoad, fetchAllGeneration, fetchHydroFilling, fetchDayAheadPrices } from './lib/api.js';
 import { parseXml } from './lib/parser.js';
 import { aggregateToHourly, parseHydroFilling } from './lib/aggregator.js';
 import { PSR_TYPES, type GenerationType, type HydroFillingRecord, type ParsedTimeSeries, type YearData, type PsrCode } from './lib/types.js';
@@ -93,8 +93,18 @@ async function fetchYear(token: string, year: number): Promise<void> {
     console.warn(`  Warning: failed to fetch hydro filling for ${year}: ${e}`);
   }
 
+  // Fetch day-ahead prices
+  let priceSeries: ParsedTimeSeries[] = [];
+  try {
+    const priceXml = await fetchDayAheadPrices(token, periodStart, periodEnd);
+    priceSeries = parseXml(priceXml);
+    console.log(`  Day-ahead prices: ${priceSeries.length} series`);
+  } catch (e) {
+    console.warn(`  Warning: failed to fetch day-ahead prices for ${year}: ${e}`);
+  }
+
   // Aggregate to hourly
-  const data = aggregateToHourly(year, demandSeries, generationByType);
+  const data = aggregateToHourly(year, demandSeries, generationByType, priceSeries);
 
   const yearData: YearData = {
     meta: {

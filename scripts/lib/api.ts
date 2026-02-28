@@ -103,3 +103,20 @@ export async function fetchHydroFilling(
   console.log(`  Fetching hydro reservoir filling: ${periodStart.getUTCFullYear()}`);
   return rateLimitedFetch(url);
 }
+
+export async function fetchDayAheadPrices(
+  token: string,
+  periodStart: Date,
+  periodEnd: Date,
+): Promise<string> {
+  const params = new URLSearchParams({
+    securityToken: token,
+    documentType: 'A44',
+    periodStart: formatDate(periodStart),
+    periodEnd: formatDate(periodEnd),
+    in_Domain: BULGARIA_EIC,
+  });
+  const url = `${BASE_URL}?${params}`;
+  console.log(`  Fetching day-ahead prices: ${periodStart.getUTCFullYear()}`);
+  return rateLimitedFetch(url);
+}

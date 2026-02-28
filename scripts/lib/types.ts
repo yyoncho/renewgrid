@@ -49,6 +49,7 @@ export interface HourlyRecord {
   wind_offshore: number | null;
   wind_onshore: number | null;
   other: number | null;
+  priceEUR?: number | null;
 }
 
 export interface HydroFillingRecord {
