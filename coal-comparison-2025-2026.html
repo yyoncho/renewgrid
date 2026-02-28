@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Coal Generation Comparison: 2025 vs 2026</title>
+    <title>Сравнение на производството на въглища: 2025 срещу 2026</title>
     <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
     <style>
         body {
@@ -62,32 +62,32 @@
 </head>
 <body>
     <div class="container">
-        <h1>⚡ Coal Generation Comparison: 2025 vs 2026</h1>
-        <p>Daily total coal generation for Bulgaria, January-February</p>
+        <h1>⚡ Сравнение на производството на въглища: 2025 срещу 2026</h1>
+        <p>Средно часово производство на въглища за България, януари-февруари</p>
 
         <div class="stats">
             <div class="stat-box">
-                <div class="stat-label">2025 Avg (Jan-Feb)</div>
+                <div class="stat-label">Средно 2025 (янв-февруари)</div>
                 <div class="stat-value" id="avg2025">--</div>
-                <div style="font-size: 11px; color: #999;">MWh/day</div>
+                <div style="font-size: 11px; color: #999;">MW</div>
             </div>
             <div class="stat-box">
-                <div class="stat-label">2026 Avg (Jan-Feb)</div>
+                <div class="stat-label">Средно 2026 (янв-февруари)</div>
                 <div class="stat-value" id="avg2026">--</div>
-                <div style="font-size: 11px; color: #999;">MWh/day</div>
+                <div style="font-size: 11px; color: #999;">MW</div>
             </div>
             <div class="stat-box">
-                <div class="stat-label">Difference</div>
+                <div class="stat-label">Разлика</div>
                 <div class="stat-value" id="diff">--</div>
-                <div style="font-size: 11px; color: #999;">% change</div>
+                <div style="font-size: 11px; color: #999;">% промяна</div>
             </div>
         </div>
 
         <div id="chart"></div>
 
         <div class="note">
-            <strong>Note:</strong> 2026 data only available through Feb 28 (today).
-            2025 shows historical data for comparison.
+            <strong>Забележка:</strong> Данните за 2026 са налични само до 28 февруари (днес).
+            2025 показва исторически данни за сравнение.
         </div>
     </div>
 
@@ -99,9 +99,13 @@
             coal2026: [24520,27049,28541,27261,35030,36158,35920,39806,36916,36114,34326,40994,45679,46100,43137,46619,45638,41877,50607,54185,56469,53706,53188,49189,47440,52255,51716,41280,43283,38966,37533,35043,39339,38719,34566,30196,29800,28427,28844,36416,36546,35115,31771,31873,28561,26507,28199,29780,25850,24314,21824,20647,19513,21113,23143,22017,21746,19382,7075]
         };
 
-        // Calculate statistics
-        const avg2025 = Math.round(data.coal2025.reduce((a, b) => a + b) / data.coal2025.length);
-        const avg2026 = Math.round(data.coal2026.reduce((a, b) => a + b) / data.coal2026.length);
+        // Convert daily MWh to average MW per hour (divide by 24)
+        const hourlyAvg2025 = data.coal2025.map(val => val / 24);
+        const hourlyAvg2026 = data.coal2026.map(val => val / 24);
+
+        // Calculate statistics (mean of hourly averages)
+        const avg2025 = Math.round(hourlyAvg2025.reduce((a, b) => a + b) / hourlyAvg2025.length);
+        const avg2026 = Math.round(hourlyAvg2026.reduce((a, b) => a + b) / hourlyAvg2026.length);
         const pctChange = (((avg2026 - avg2025) / avg2025) * 100).toFixed(1);
 
         // Update stats
@@ -109,11 +113,11 @@
         document.getElementById('avg2026').textContent = avg2026.toLocaleString();
         document.getElementById('diff').textContent = (pctChange > 0 ? '+' : '') + pctChange + '%';
 
-        // Create chart
+        // Create chart with hourly averages
         const trace1 = {
             x: data.dates,
-            y: data.coal2025,
-            name: '2025 Coal',
+            y: hourlyAvg2025,
+            name: '2025 Въглища',
             type: 'scatter',
             mode: 'lines',
             line: {
@@ -126,8 +130,8 @@
 
         const trace2 = {
             x: data.dates,
-            y: data.coal2026,
-            name: '2026 Coal',
+            y: hourlyAvg2026,
+            name: '2026 Въглища',
             type: 'scatter',
             mode: 'lines',
             line: {
@@ -140,16 +144,16 @@
 
         const layout = {
             title: {
-                text: 'Daily Coal Generation: 2025 vs 2026 (Jan-Feb)',
+                text: 'Средно часово производство на въглища: 2025 срещу 2026 (янв-февруари)',
                 font: { size: 16 }
             },
             xaxis: {
-                title: 'Date',
+                title: 'Дата',
                 showgrid: true,
                 gridcolor: '#eee'
             },
             yaxis: {
-                title: 'Daily Coal Generation (MWh)',
+                title: 'Средно часово производство (MW)',
                 showgrid: true,
                 gridcolor: '#eee'
             },
