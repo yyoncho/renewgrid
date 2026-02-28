@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Coal Generation Comparison: 2025 vs 2026</title>
+    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            margin-top: 0;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+        .stat-box {
+            background: #f9f9f9;
+            padding: 15px;
+            border-radius: 6px;
+            border-left: 4px solid #3498db;
+        }
+        .stat-label {
+            font-size: 12px;
+            color: #666;
+            text-transform: uppercase;
+        }
+        .stat-value {
+            font-size: 20px;
+            font-weight: bold;
+            color: #333;
+        }
+        #chart {
+            width: 100%;
+            height: 600px;
+        }
+        .note {
+            background: #ecf0f1;
+            padding: 12px;
+            border-radius: 4px;
+            margin-top: 20px;
+            font-size: 13px;
+            color: #555;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>⚡ Coal Generation Comparison: 2025 vs 2026</h1>
+        <p>Daily total coal generation for Bulgaria, January-February</p>
+
+        <div class="stats">
+            <div class="stat-box">
+                <div class="stat-label">2025 Avg (Jan-Feb)</div>
+                <div class="stat-value" id="avg2025">--</div>
+                <div style="font-size: 11px; color: #999;">MWh/day</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">2026 Avg (Jan-Feb)</div>
+                <div class="stat-value" id="avg2026">--</div>
+                <div style="font-size: 11px; color: #999;">MWh/day</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">Difference</div>
+                <div class="stat-value" id="diff">--</div>
+                <div style="font-size: 11px; color: #999;">% change</div>
+            </div>
+        </div>
+
+        <div id="chart"></div>
+
+        <div class="note">
+            <strong>Note:</strong> 2026 data only available through Feb 28 (today).
+            2025 shows historical data for comparison.
+        </div>
+    </div>
+
+    <script>
+        // Data from both years
+        const data = {
+            dates: ['2025-01-01','2025-01-02','2025-01-03','2025-01-04','2025-01-05','2025-01-06','2025-01-07','2025-01-08','2025-01-09','2025-01-10','2025-01-11','2025-01-12','2025-01-13','2025-01-14','2025-01-15','2025-01-16','2025-01-17','2025-01-18','2025-01-19','2025-01-20','2025-01-21','2025-01-22','2025-01-23','2025-01-24','2025-01-25','2025-01-26','2025-01-27','2025-01-28','2025-01-29','2025-01-30','2025-01-31','2025-02-01','2025-02-02','2025-02-03','2025-02-04','2025-02-05','2025-02-06','2025-02-07','2025-02-08','2025-02-09','2025-02-10','2025-02-11','2025-02-12','2025-02-13','2025-02-14','2025-02-15','2025-02-16','2025-02-17','2025-02-18','2025-02-19','2025-02-20','2025-02-21','2025-02-22','2025-02-23','2025-02-24','2025-02-25','2025-02-26','2025-02-27','2025-02-28'],
+            coal2025: [38582,39498,39477,42292,42423,42545,42978,44265,49147,46012,46205,46349,53866,56088,57652,60298,60329,58289,55517,59856,58061,58570,55034,54845,43578,42438,39376,39453,39994,44695,46131,45242,47880,54537,54517,53668,50971,49085,49734,51099,56457,55471,58423,59254,60146,57708,57794,57394,58649,56292,59218,57351,55658,56040,59719,58935,58473,52311,49729],
+            coal2026: [24520,27049,28541,27261,35030,36158,35920,39806,36916,36114,34326,40994,45679,46100,43137,46619,45638,41877,50607,54185,56469,53706,53188,49189,47440,52255,51716,41280,43283,38966,37533,35043,39339,38719,34566,30196,29800,28427,28844,36416,36546,35115,31771,31873,28561,26507,28199,29780,25850,24314,21824,20647,19513,21113,23143,22017,21746,19382,7075]
+        };
+
+        // Calculate statistics
+        const avg2025 = Math.round(data.coal2025.reduce((a, b) => a + b) / data.coal2025.length);
+        const avg2026 = Math.round(data.coal2026.reduce((a, b) => a + b) / data.coal2026.length);
+        const pctChange = (((avg2026 - avg2025) / avg2025) * 100).toFixed(1);
+
+        // Update stats
+        document.getElementById('avg2025').textContent = avg2025.toLocaleString();
+        document.getElementById('avg2026').textContent = avg2026.toLocaleString();
+        document.getElementById('diff').textContent = (pctChange > 0 ? '+' : '') + pctChange + '%';
+
+        // Create chart
+        const trace1 = {
+            x: data.dates,
+            y: data.coal2025,
+            name: '2025 Coal',
+            type: 'scatter',
+            mode: 'lines',
+            line: {
+                color: '#e74c3c',
+                width: 2.5
+            },
+            fill: 'tozeroy',
+            fillcolor: 'rgba(231, 76, 60, 0.1)'
+        };
+
+        const trace2 = {
+            x: data.dates,
+            y: data.coal2026,
+            name: '2026 Coal',
+            type: 'scatter',
+            mode: 'lines',
+            line: {
+                color: '#3498db',
+                width: 2.5
+            },
+            fill: 'tozeroy',
+            fillcolor: 'rgba(52, 152, 219, 0.1)'
+        };
+
+        const layout = {
+            title: {
+                text: 'Daily Coal Generation: 2025 vs 2026 (Jan-Feb)',
+                font: { size: 16 }
+            },
+            xaxis: {
+                title: 'Date',
+                showgrid: true,
+                gridcolor: '#eee'
+            },
+            yaxis: {
+                title: 'Daily Coal Generation (MWh)',
+                showgrid: true,
+                gridcolor: '#eee'
+            },
+            hovermode: 'x unified',
+            plot_bgcolor: '#fafafa',
+            paper_bgcolor: 'white',
+            margin: { l: 80, r: 40, t: 60, b: 80 },
+            font: { family: 'sans-serif', size: 12 }
+        };
+
+        Plotly.newPlot('chart', [trace1, trace2], layout, { responsive: true });
+    </script>
+</body>
+</html>
