@@ -229,6 +229,59 @@ describe('simulate', () => {
   });
 });
 
+describe('replaceNuclear without replaceImport', () => {
+  // When replacing ONLY nuclear (not import), the backup should only cover
+  // the actual power gap from nuclear removal, not additional sources.
+  const BASE_REPLACE_NUCLEAR: SimulatorParams = {
+    ...BASE,
+    replaceImport: false,
+    replaceNuclear: true,
+  };
+
+  it('realistic 2025 hour: nuclear removal creates correct gap', () => {
+    // Real 2025 data: Demand 6204, Nuclear 1983, Coal 2106, Gas 303, Wind 367, Solar 1433, Hydro 63
+    // Total without nuclear = 4272, so gap = 6204 - 4272 = 1932
+    // With replaceImport=false, import is kept (but it's null in this real data, so computed as 0)
+    const data = [
+      makeHour('2025-02-06T09:00', 6204, {
+        fossil_lignite: 2106,
+        fossil_gas: 303,
+        wind_onshore: 367,
+        solar: 1433,
+        hydro_reservoir: 63,
+        nuclear: 1983,
+      }),
+    ];
+    const params: SimulatorParams = {
+      ...BASE_REPLACE_NUCLEAR,
+      backupPowerMW: 5000, // unrestricted
+    };
+    const result = simulate(data, params);
+
+    // Gap should be demand - otherGen = 6204 - 4272 = 1932 MW
+    expect(result.hours[0]!.backupGen).toBeCloseTo(1932, -1);
+    expect(result.stats.maxBackupGenMW).toBeLessThanOrEqual(2000);
+  });
+
+  it('backup covers gap from removed nuclear - simple case', () => {
+    // Demand 3000, nuclear 1500, coal 1000, import 500 → gap 1500 when nuclear removed
+    const data = [
+      makeHour('2025-01-01T00:00', 3000, {
+        fossil_lignite: 1000,
+        nuclear: 1500,
+        other: 500,
+      }),
+    ];
+    const params: SimulatorParams = {
+      ...BASE_REPLACE_NUCLEAR,
+      backupPowerMW: 2000,
+    };
+    const result = simulate(data, params);
+    expect(result.hours[0]!.backupGen).toBe(1500);
+    expect(result.stats.totalUnmetMWh).toBe(0);
+  });
+});
+
 describe('replaceImport=false', () => {
   // When replaceImport is NOT enabled, the historical import is fixed per hour.
   // Battery/hydro/backup can dispatch to reduce actual import usage, but the
