@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "fetch-data": "tsx scripts/fetch-entsoe.ts",
     "update-coal-chart": "tsx scripts/update-coal-chart.ts",
+    "update-coal-chart-2025": "tsx scripts/update-coal-chart-2025.ts",
     "deploy": "gh-pages -d dist",
     "test": "vitest run"
   },
