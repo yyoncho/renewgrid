@@ -571,7 +571,7 @@ header h1 {
 .lcoe-report {
   background: white;
   border-radius: 8px;
-  max-width: 900px;
+  max-width: 1100px;
   max-height: 90vh;
   width: 100%;
   overflow: hidden;
@@ -721,6 +721,15 @@ header h1 {
   font-weight: 600;
   color: #2c3e50;
   font-family: 'Courier New', monospace;
+}
+
+.lcoe-breakdown-table {
+  font-size: 0.88rem;
+}
+
+.lcoe-breakdown-table th,
+.lcoe-breakdown-table td {
+  padding: 7px 10px;
 }
 
 .lcoe-breakdown-table .lcoe-total {

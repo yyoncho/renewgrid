@@ -107,32 +107,92 @@ export function LCOEReport({ simParams, costParams, stats, simHours, onClose }: 
             <h3>System LCOE</h3>
             <p className="lcoe-note">
               Actual system cost accounting for all components, curtailment losses, backup fuel, and revenues.
+              Lifetime served energy: {formatBig(lifetimeServed)} MWh ({formatBig(lifetimeServed / costParams.amortizationYears)} MWh/yr × {costParams.amortizationYears} yr).
             </p>
             <div className="lcoe-system-result">
               <div className="lcoe-system-value">{formatNum(cost.lcoe)} EUR/MWh</div>
             </div>
-            <div className="lcoe-formula">
-              <strong>System LCOE Formula:</strong><br />
-              LCOE = (Total Cost) / (Lifetime Served Energy)
-              {solarContribution > 0 && <><br />     = Solar Contribution</>}
-              {windContribution > 0 && <> + Wind Contribution</>}
-              {batteryContribution > 0 && <> + Battery Contribution</>}
-              {backupContribution > 0 && <> + Backup Contribution</>}
-              {exportCredit > 0 && <> - Export Revenue</>}
-              {capacityCredit > 0 && <> - Capacity Payments</>}
-              <br />
-              {solarContribution > 0 && <>     = {formatNum(solarContribution)}</>}
-              {windContribution > 0 && <> + {formatNum(windContribution)}</>}
-              {batteryContribution > 0 && <> + {formatNum(batteryContribution)}</>}
-              {backupContribution > 0 && <> + {formatNum(backupContribution)}</>}
-              {exportCredit > 0 && <> - {formatNum(exportCredit)}</>}
-              {capacityCredit > 0 && <> - {formatNum(capacityCredit)}</>}
-              <br />     = <strong>{formatNum(cost.lcoe)} EUR/MWh</strong>
-            </div>
-            <p className="lcoe-note">
-              Each contribution = Component Cost / Lifetime Served Energy ({formatBig(lifetimeServed)} MWh over {costParams.amortizationYears} years).
-              Note: Component contributions ≠ standalone LCOE (which is cost per component's own generation).
+            <p className="lcoe-note" style={{ marginTop: '8px' }}>
+              <strong>LCOE = Σ(Component Lifetime Cost) / Lifetime Served Energy</strong>
+              <br />Each row: Upfront CAPEX × CRF = annual CAPEX payment; annual O&M added; multiplied by {costParams.amortizationYears} years; divided by {formatBig(lifetimeServed)} MWh.
             </p>
+            <table className="lcoe-table lcoe-breakdown-table">
+              <thead>
+                <tr>
+                  <th>Component</th>
+                  <th>Upfront CAPEX</th>
+                  <th title="Upfront CAPEX × CRF">Annual CAPEX</th>
+                  <th>Annual O&M</th>
+                  <th>Total Annual</th>
+                  <th>× {costParams.amortizationYears} yr</th>
+                  <th>EUR/MWh</th>
+                </tr>
+              </thead>
+              <tbody>
+                {solarContribution > 0 && (
+                  <tr>
+                    <td>Solar</td>
+                    <td>{formatBig(cost.solarCapexUpfront)}</td>
+                    <td>{formatBig(cost.solarCapex / n)}/yr</td>
+                    <td>{formatBig(cost.solarOpex / n)}/yr</td>
+                    <td>{formatBig((cost.solarCapex + cost.solarOpex) / n)}/yr</td>
+                    <td>{formatBig(cost.solarCapex + cost.solarOpex)}</td>
+                    <td className="lcoe-value">{formatNum(solarContribution)}</td>
+                  </tr>
+                )}
+                {windContribution > 0 && (
+                  <tr>
+                    <td>Wind</td>
+                    <td>{formatBig(cost.windCapexUpfront)}</td>
+                    <td>{formatBig(cost.windCapex / n)}/yr</td>
+                    <td>{formatBig(cost.windOpex / n)}/yr</td>
+                    <td>{formatBig((cost.windCapex + cost.windOpex) / n)}/yr</td>
+                    <td>{formatBig(cost.windCapex + cost.windOpex)}</td>
+                    <td className="lcoe-value">{formatNum(windContribution)}</td>
+                  </tr>
+                )}
+                {batteryContribution > 0 && (
+                  <tr>
+                    <td>Battery</td>
+                    <td>{formatBig(cost.batteryCapexUpfront + cost.batteryPowerCapexUpfront)}</td>
+                    <td>{formatBig((cost.batteryCapex + cost.batteryPowerCapex) / n)}/yr</td>
+                    <td>{formatBig(cost.batteryOpex / n)}/yr</td>
+                    <td>{formatBig((cost.batteryCapex + cost.batteryPowerCapex + cost.batteryOpex) / n)}/yr</td>
+                    <td>{formatBig(cost.batteryCapex + cost.batteryPowerCapex + cost.batteryOpex)}</td>
+                    <td className="lcoe-value">{formatNum(batteryContribution)}</td>
+                  </tr>
+                )}
+                {backupContribution > 0 && (
+                  <tr>
+                    <td>Backup</td>
+                    <td>{formatBig(cost.backupCapexUpfront)}</td>
+                    <td>{formatBig(cost.backupCapex / n)}/yr</td>
+                    <td>{formatBig(cost.backupOpex / n)}/yr fuel</td>
+                    <td>{formatBig((cost.backupCapex + cost.backupOpex) / n)}/yr</td>
+                    <td>{formatBig(cost.backupCapex + cost.backupOpex)}</td>
+                    <td className="lcoe-value">{formatNum(backupContribution)}</td>
+                  </tr>
+                )}
+                {(exportCredit > 0 || capacityCredit > 0) && (
+                  <tr className="lcoe-credit">
+                    <td>Revenue</td>
+                    <td>—</td>
+                    <td>—</td>
+                    <td>-{formatBig((cost.exportRevenue + cost.capacityRevenue) / n)}/yr</td>
+                    <td>-{formatBig((cost.exportRevenue + cost.capacityRevenue) / n)}/yr</td>
+                    <td>-{formatBig(cost.exportRevenue + cost.capacityRevenue)}</td>
+                    <td className="lcoe-value">-{formatNum(exportCredit + capacityCredit)}</td>
+                  </tr>
+                )}
+                <tr className="lcoe-total">
+                  <td><strong>Total</strong></td>
+                  <td><strong>{formatBig(cost.solarCapexUpfront + cost.windCapexUpfront + cost.batteryCapexUpfront + cost.batteryPowerCapexUpfront + cost.backupCapexUpfront)}</strong></td>
+                  <td colSpan={3}></td>
+                  <td><strong>{formatBig(cost.totalCost)}</strong></td>
+                  <td className="lcoe-value"><strong>{formatNum(cost.lcoe)}</strong></td>
+                </tr>
+              </tbody>
+            </table>
           </section>
 
           <section className="lcoe-section">
