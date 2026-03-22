@@ -543,7 +543,7 @@ export function SimulatorPanel({
 
         {systemCost && simResult && (
           <div className="sim-system-cost">
-            <div className="sim-optimizer-total">CAPEX: EUR {formatCost(systemCost.solarCapex + systemCost.windCapex + systemCost.batteryCapex + systemCost.batteryPowerCapex + systemCost.backupCapex)}</div>
+            <div className="sim-optimizer-total">CAPEX: EUR {formatCost(systemCost.solarCapexUpfront + systemCost.windCapexUpfront + systemCost.batteryCapexUpfront + systemCost.batteryPowerCapexUpfront + systemCost.backupCapexUpfront)}</div>
             {systemCost.lcoe > 0 && (
               <div className="sim-optimizer-total">LCOE: {systemCost.lcoe.toFixed(1)} EUR/MWh</div>
             )}
@@ -599,7 +599,7 @@ export function SimulatorPanel({
               <div>Solar: {optimizerResult.solarScale}x</div>
               <div>Battery: {optimizerResult.batteryPowerMW.toLocaleString()} MW / {optimizerResult.batteryCapacityMWh.toLocaleString()} MWh</div>
               <div>Backup: {optimizerResult.backupPowerMW.toLocaleString()} MW</div>
-              <div className="sim-optimizer-total">CAPEX: EUR {formatCost(optimizerResult.breakdown.solarCapex + optimizerResult.breakdown.windCapex + optimizerResult.breakdown.batteryCapex + optimizerResult.breakdown.batteryPowerCapex + optimizerResult.breakdown.backupCapex)}</div>
+              <div className="sim-optimizer-total">CAPEX: EUR {formatCost(optimizerResult.breakdown.solarCapexUpfront + optimizerResult.breakdown.windCapexUpfront + optimizerResult.breakdown.batteryCapexUpfront + optimizerResult.breakdown.batteryPowerCapexUpfront + optimizerResult.breakdown.backupCapexUpfront)}</div>
               {optimizerResult.breakdown.lcoe > 0 && (
                 <div className="sim-optimizer-total">LCOE: {optimizerResult.breakdown.lcoe.toFixed(1)} EUR/MWh</div>
               )}
