@@ -67,6 +67,11 @@ export function computeTotalCost(
     capacityRevenue,
     totalCost,
     lcoe,
+    solarCapexUpfront: Math.max(0, params.solarScale - 1) * costParams.installedSolarMW * costParams.solarCostPerKW * 1000,
+    windCapexUpfront: Math.max(0, params.windScale - 1) * costParams.installedWindMW * costParams.windCostPerKW * 1000,
+    batteryCapexUpfront: newBatteryMWh * costParams.batteryCostPerKWh * 1000,
+    batteryPowerCapexUpfront: params.batteryPowerMW * costParams.batteryPowerCostPerKW * 1000,
+    backupCapexUpfront: params.backupPowerMW * costParams.backupCapexPerKW * 1000,
   };
 }
 

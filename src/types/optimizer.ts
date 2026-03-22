@@ -75,7 +75,7 @@ export type OptimizerResponse =
   | { type: 'error'; message: string };
 
 export interface CostBreakdown {
-  solarCapex: number;
+  solarCapex: number;       // lifetime nominal cost (used for LCOE)
   windCapex: number;
   solarOpex: number;
   windOpex: number;
@@ -88,4 +88,10 @@ export interface CostBreakdown {
   capacityRevenue: number;
   totalCost: number;
   lcoe: number;             // EUR/MWh levelized cost of energy
+  // Upfront CAPEX (for display — excludes financing multiplier)
+  solarCapexUpfront: number;
+  windCapexUpfront: number;
+  batteryCapexUpfront: number;
+  batteryPowerCapexUpfront: number;
+  backupCapexUpfront: number;
 }
