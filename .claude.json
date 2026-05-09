@@ -1,0 +1,90 @@
+{
+  "allowedCommands": [
+    {
+      "command": "npm",
+      "description": "All npm commands"
+    },
+    {
+      "command": "npx",
+      "description": "All npx commands"
+    },
+    {
+      "command": "git",
+      "description": "All git commands"
+    },
+    {
+      "command": "ls",
+      "description": "List directory contents"
+    },
+    {
+      "command": "cat",
+      "description": "Read files"
+    },
+    {
+      "command": "head",
+      "description": "Read file start"
+    },
+    {
+      "command": "tail",
+      "description": "Read file end"
+    },
+    {
+      "command": "find",
+      "description": "Find files"
+    },
+    {
+      "command": "grep",
+      "description": "Search content"
+    },
+    {
+      "command": "wc",
+      "description": "Count lines/words"
+    },
+    {
+      "command": "stat",
+      "description": "File stats"
+    },
+    {
+      "command": "file",
+      "description": "File type"
+    },
+    {
+      "command": "node",
+      "description": "Run Node.js scripts"
+    },
+    {
+      "command": "tsx",
+      "description": "Run TypeScript with tsx"
+    }
+  ],
+  "alwaysAllowWriteIf": [
+    {
+      "path": "**/*.ts",
+      "description": "TypeScript source files"
+    },
+    {
+      "path": "**/*.tsx",
+      "description": "TypeScript React files"
+    },
+    {
+      "path": "**/*.css",
+      "description": "Stylesheets"
+    },
+    {
+      "path": "**/*.json",
+      "description": "JSON config and data files"
+    },
+    {
+      "path": "**/*.md",
+      "description": "Documentation"
+    },
+    {
+      "path": "**/*.yml",
+      "description": "YAML config files"
+    },
+    {
+      "path": "**/*.yaml",
+      "description": "YAML config files"
+    }
+  ]
+}

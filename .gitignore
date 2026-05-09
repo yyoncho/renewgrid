@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-node
+.env
+token
+*.log
+*.png
+*.tsbuildinfo
+screens/
+.playwright-mcp/
